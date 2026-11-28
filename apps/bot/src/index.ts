@@ -26,6 +26,7 @@ import { seedKnowledgeBase } from "./kb-seed";
 import { relanceTick } from "./relance";
 import { resendFailedMessages } from "./resend-failed";
 import { answerUnanswered } from "./catchup";
+import { templateCatchup } from "./template-catchup";
 import { dirname, join } from "node:path";
 import { SalesAgent } from "./agent";
 import { loadConfig } from "./config";
@@ -289,6 +290,16 @@ async function main(): Promise<void> {
       log: { info: (m) => log.info(m) },
     }).catch((err) => log.error({ err: String(err) }, "catchup_crashed"));
   }, 90_000);
+  // Relance par modèle approuvé des clients dont la dernière réponse n'a jamais été livrée (un test d'abord).
+  setTimeout(() => {
+    void templateCatchup({
+      core,
+      sendTemplate: (waId, name, lang, comps) => wa.sendTemplate(waId, name, lang, comps),
+      templateName: String(core.settings.get("relance_template_name") ?? ""),
+      isDirector: (waId) => isDirector(core, waId),
+      log: { info: (m) => log.info(m), warn: (m) => log.warn(m) },
+    }).catch((err) => log.error({ err: String(err) }, "template_catchup_crashed"));
+  }, 150_000);
   const relanceTimer = setInterval(() => {
     void relanceTick({ core, wa, llm, model: config.ANTHROPIC_MODEL, log });
   }, 5 * 60 * 1000);

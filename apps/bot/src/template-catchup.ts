@@ -1,0 +1,78 @@
+/**
+ * Relance par modèle approuvé des clients dont la dernière réponse n'a jamais été livrée (paiement 131042 ou fenêtre
+ * 24 h fermée 131047). UN message par client (le plus récent), jamais aux désinscrits / mode humain / directeur,
+ * une seule fois par message (verrou). Le premier envoi sert de test : on attend son accusé de Meta, et si c'est un
+ * échec on s'arrête sans rien envoyer d'autre.
+ */
+import type { Core } from "@arbi/core";
+
+export interface TemplateCatchupDeps {
+  core: Core;
+  sendTemplate: (waId: string, name: string, lang: string, components: unknown[]) => Promise<{ sent: boolean; messageId?: string | undefined; reason?: string | undefined }>;
+  templateName: string;
+  isDirector: (waId: string) => boolean;
+  log: { info: (m: string) => void; warn: (m: string) => void };
+  now?: number;
+  pauseMs?: number;
+  probeWaitMs?: number;
+}
+
+export interface TemplateCatchupReport { envoyes: number; echecs: number; trop_longs: number; ignores: number; arret_test: boolean }
+
+const flat = (t: string): string => t.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function templateCatchup(deps: TemplateCatchupDeps): Promise<TemplateCatchupReport> {
+  const { core, log } = deps;
+  const now = deps.now ?? Date.now();
+  const out: TemplateCatchupReport = { envoyes: 0, echecs: 0, trop_longs: 0, ignores: 0, arret_test: false };
+  if (!deps.templateName.trim()) { log.warn("template_catchup_sans_modele"); return out; }
+
+  const rows = core.sqlite
+    .prepare(
+      `SELECT m.wa_id AS waId, m.id AS id, m.contenu AS contenu, m.wamid AS wamid
+         FROM messages m JOIN message_delivery d ON d.wamid = m.wamid
+        WHERE m.role IN ('assistant','human') AND d.status = 'failed' AND d.error_code IN (131042, 131047)
+          AND m.contenu NOT LIKE '[%' AND m.ts >= ?
+          AND m.id = (SELECT MAX(m2.id) FROM messages m2 JOIN message_delivery d2 ON d2.wamid = m2.wamid
+                       WHERE m2.wa_id = m.wa_id AND m2.role IN ('assistant','human') AND d2.status = 'failed'
+                         AND d2.error_code IN (131042, 131047) AND m2.contenu NOT LIKE '[%')
+          AND m.id > COALESCE((SELECT MAX(m3.id) FROM messages m3 JOIN message_delivery d3 ON d3.wamid = m3.wamid
+                                WHERE m3.wa_id = m.wa_id AND m3.role IN ('assistant','human')
+                                  AND d3.status IN ('sent','delivered','read')), 0)
+        ORDER BY m.id`,
+    )
+    .all(now - 10 * 24 * 3600_000) as Array<{ waId: string; id: number; contenu: string; wamid: string }>;
+
+  let first = true;
+  for (const r of rows) {
+    const c = core.contacts.get(r.waId);
+    if (!c || c.optOut || c.modeHumain || deps.isDirector(r.waId)) { out.ignores++; continue; }
+    const text = flat(r.contenu);
+    if (!text || text.length > 900) { out.trop_longs++; continue; }
+    if (!core.sends.claim(`tplcatchup:${r.wamid}`)) { out.ignores++; continue; }
+    const res = await deps.sendTemplate(r.waId, deps.templateName, "fr", [{ type: "body", parameters: [{ type: "text", text }] }]);
+    if (!res.sent || !res.messageId) {
+      core.sends.release(`tplcatchup:${r.wamid}`);
+      out.echecs++;
+      log.warn(`template_catchup_echec to=${r.waId} raison=${res.reason ?? "?"}`);
+      if (first) { out.arret_test = true; break; }
+      continue;
+    }
+    core.sqlite.prepare(`UPDATE messages SET wamid = ? WHERE id = ?`).run(res.messageId, r.id);
+    out.envoyes++;
+    if (first) {
+      first = false;
+      await sleep(deps.probeWaitMs ?? 30_000);
+      const st = core.sqlite.prepare(`SELECT status, error_code AS code FROM message_delivery WHERE wamid = ?`).get(res.messageId) as { status?: string; code?: number } | undefined;
+      if (st?.status === "failed") {
+        log.warn(`template_catchup_test_refuse to=${r.waId} code=${st.code ?? "?"} : arrêt`);
+        out.arret_test = true;
+        break;
+      }
+    }
+    await sleep(deps.pauseMs ?? 3000);
+  }
+  log.info(`template_catchup_report envoyes=${out.envoyes} echecs=${out.echecs} trop_longs=${out.trop_longs} ignores=${out.ignores} arret_test=${out.arret_test}`);
+  return out;
+}

@@ -34,9 +34,7 @@ export async function templateCatchup(deps: TemplateCatchupDeps): Promise<Templa
          FROM messages m JOIN message_delivery d ON d.wamid = m.wamid
         WHERE m.role IN ('assistant','human') AND d.status = 'failed' AND d.error_code IN (131042, 131047)
           AND m.contenu NOT LIKE '[%' AND m.ts >= ?
-          AND m.id = (SELECT MAX(m2.id) FROM messages m2 JOIN message_delivery d2 ON d2.wamid = m2.wamid
-                       WHERE m2.wa_id = m.wa_id AND m2.role IN ('assistant','human') AND d2.status = 'failed'
-                         AND d2.error_code IN (131042, 131047) AND m2.contenu NOT LIKE '[%')
+          AND m.id = (SELECT MAX(m2.id) FROM messages m2 WHERE m2.wa_id = m.wa_id AND m2.role IN ('assistant','human') AND m2.contenu NOT LIKE '[%')
           AND m.id > COALESCE((SELECT MAX(m3.id) FROM messages m3 JOIN message_delivery d3 ON d3.wamid = m3.wamid
                                 WHERE m3.wa_id = m.wa_id AND m3.role IN ('assistant','human')
                                   AND d3.status IN ('sent','delivered','read')), 0)
@@ -60,6 +58,8 @@ export async function templateCatchup(deps: TemplateCatchupDeps): Promise<Templa
       continue;
     }
     core.sqlite.prepare(`UPDATE messages SET wamid = ? WHERE id = ?`).run(res.messageId, r.id);
+    // Marqué « envoyé » tout de suite : les réponses plus anciennes du même client ne seront jamais renvoyées.
+    core.delivery.record({ wamid: res.messageId, status: "sent", ts: now, waId: r.waId });
     out.envoyes++;
     if (first) {
       first = false;

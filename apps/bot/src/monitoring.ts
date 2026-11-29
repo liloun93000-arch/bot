@@ -35,7 +35,7 @@ export async function pairWithTelegram(
   if (existing) return { paired: true, chatId: existing };
   const offset = Number(get("tg_offset") ?? "0");
   const res = await fetchFn(`https://api.telegram.org/bot${token}/getUpdates?timeout=0&offset=${offset}`, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) return { paired: false };
+  if (!res.ok) throw new Error(`getUpdates HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 120)}`);
   const body = (await res.json()) as { result?: Array<{ update_id: number; message?: { text?: string; chat?: { id?: number; type?: string } } }> };
   const code = pairingCode(token);
   for (const u of body.result ?? []) {
@@ -150,7 +150,7 @@ export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) 
           log.info("monitor_telegram_appaire");
         }
       } catch (e) {
-        log.warn({ err: String(e).slice(0, 120) }, "monitor_pairing_failed");
+        log.warn(`monitor_pairing_failed : ${String(e).replace(/bot\d+:[\w-]+/g, "bot***").slice(0, 200)}`);
       }
     },
 

@@ -26,7 +26,7 @@ import { seedKnowledgeBase } from "./kb-seed";
 import { relanceTick } from "./relance";
 import { resendFailedMessages } from "./resend-failed";
 import { answerUnanswered } from "./catchup";
-import { setupMonitoring } from "./monitoring";
+import { setupMonitoring, pairingCode } from "./monitoring";
 import { templateCatchup } from "./template-catchup";
 import { dirname, join } from "node:path";
 import { SalesAgent } from "./agent";
@@ -250,6 +250,12 @@ async function main(): Promise<void> {
   const monitorTimer = setInterval(() => void mon.tick(), 5 * 60 * 1000);
   monitorTimer.unref?.();
   setTimeout(() => void mon.tick(), 45_000);
+  // Appairage Telegram (Tonton envoie « /start <code> ») : vérifié toutes les 30 s tant qu'il n'est pas fait.
+  if (config.TONTON_TG_BOT_TOKEN && !config.TONTON_TG_CHAT_ID) {
+    log.info(`monitor_appairage_attendu : envoyer « /start ${pairingCode(config.TONTON_TG_BOT_TOKEN)} » au bot de Tonton`);
+    const pairTimer = setInterval(() => void mon.pairTick(), 30_000);
+    pairTimer.unref?.();
+  }
   kimiTimer.unref?.();
 
   // Réactivation automatique du bot après inactivité en mode humain.

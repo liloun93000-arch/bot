@@ -121,3 +121,35 @@ describe("Messages sans réponse : les silences voulus ne sont pas des pannes", 
     expect(monitor.unanswered()).toBe(1);
   });
 });
+
+import { pairWithTelegram, pairingCode } from "../src/monitoring";
+describe("Appairage du bot Telegram de Tonton", () => {
+  const upd = (id: number, text: string, chat = { id: 555, type: "private" }) => ({ update_id: id, message: { text, chat } });
+  const fetchWith = (updates: unknown[], posts: string[]) =>
+    (async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === "POST") { posts.push(String(init.body)); return { ok: true, json: async () => ({}) }; }
+      return { ok: true, json: async () => ({ result: updates }) };
+    }) as unknown as typeof fetch;
+
+  it("retient la conversation de qui envoie le bon code, confirme, et ignore les autres", async () => {
+    const core = testCore();
+    createMonitor(core, null, log);          // crée la table d'état
+    const tok = "000:FAKETOKEN";
+    const posts: string[] = [];
+    const bad = await pairWithTelegram(core, tok, fetchWith([upd(1, "/start"), upd(2, "/start mauvais-code")], posts));
+    expect(bad.paired).toBe(false);
+    const ok = await pairWithTelegram(core, tok, fetchWith([upd(3, `/start ${pairingCode(tok)}`, { id: 777, type: "private" })], posts));
+    expect(ok).toEqual({ paired: true, chatId: "777" });
+    expect(posts[0]).toContain("SURVEILLANCE ACTIVÉE");
+    // déjà appairé : un autre code n'écrase rien
+    const again = await pairWithTelegram(core, tok, fetchWith([upd(4, `/start ${pairingCode(tok)}`, { id: 999, type: "private" })], posts));
+    expect(again.chatId).toBe("777");
+  });
+  it("refuse un groupe", async () => {
+    const core = testCore();
+    createMonitor(core, null, log);
+    const tok = "000:FAKETOKEN";
+    const r = await pairWithTelegram(core, tok, fetchWith([upd(1, `/start ${pairingCode(tok)}`, { id: 12, type: "group" })], []));
+    expect(r.paired).toBe(false);
+  });
+});

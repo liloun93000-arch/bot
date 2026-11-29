@@ -1,4 +1,5 @@
 /** Branchement du responsable informatique sur le bot : aucune dépendance à Kimi pour alerter. */
+import { createHash } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import { classifyLlmError, classifyMetaError, createMonitor, createTelegramNotifier, fetchKimiBalance, generic, lastKimiSnap, saveKimiSnap, type Core, type Logger } from "@arbi/core";
 
@@ -14,11 +15,59 @@ const isAbort = (e: unknown): boolean => {
   return n === "AbortError" || n === "APIUserAbortError";
 };
 
+/** Code d'appairage (dérivé du jeton, jamais affiché dans une alerte) : « /start aj-xxxxxx ». */
+export function pairingCode(token: string): string {
+  return `aj-${createHash("sha256").update(`pair:${token}`).digest("hex").slice(0, 6)}`;
+}
+
+/**
+ * Appairage : Tonton envoie « /start <code> » au bot ; le bot retient SA conversation (une seule fois) et confirme.
+ * Tant qu'aucune conversation n'est retenue, personne d'autre ne peut recevoir les alertes sans connaître le code.
+ */
+export async function pairWithTelegram(
+  core: Core,
+  token: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ paired: boolean; chatId?: string }> {
+  const get = (k: string): string | null => (core.sqlite.prepare(`SELECT value FROM monitor_state WHERE key = ?`).get(k) as { value: string } | undefined)?.value ?? null;
+  const set = (k: string, v: string): void => void core.sqlite.prepare(`INSERT OR REPLACE INTO monitor_state (key, value) VALUES (?, ?)`).run(k, v);
+  const existing = get("tg_chat");
+  if (existing) return { paired: true, chatId: existing };
+  const offset = Number(get("tg_offset") ?? "0");
+  const res = await fetchFn(`https://api.telegram.org/bot${token}/getUpdates?timeout=0&offset=${offset}`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) return { paired: false };
+  const body = (await res.json()) as { result?: Array<{ update_id: number; message?: { text?: string; chat?: { id?: number; type?: string } } }> };
+  const code = pairingCode(token);
+  for (const u of body.result ?? []) {
+    set("tg_offset", String(u.update_id + 1));
+    const text = (u.message?.text ?? "").trim();
+    const chat = u.message?.chat;
+    if (chat?.type === "private" && chat.id && text.toLowerCase() === `/start ${code}`) {
+      set("tg_chat", String(chat.id));
+      await fetchFn(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chat.id, text: "✅ JACOB — SURVEILLANCE ACTIVÉE\n\nCe bot vous préviendra ici dès qu'un problème empêche Jacob de répondre aux clients, et quand le service est rétabli." }),
+      }).catch(() => undefined);
+      return { paired: true, chatId: String(chat.id) };
+    }
+  }
+  return { paired: false };
+}
+
 export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) {
-  const tg = cfg.tontonBotToken && cfg.tontonChatId
-    ? createTelegramNotifier({ botToken: cfg.tontonBotToken, chatId: cfg.tontonChatId }, log)
+  // La conversation de Tonton vient de la variable, sinon de l'appairage (/start <code>).
+  const chatId = (): string => cfg.tontonChatId || ((core.sqlite.prepare(`SELECT value FROM monitor_state WHERE key = 'tg_chat'`).get() as { value: string } | undefined)?.value ?? "");
+  const notifier = cfg.tontonBotToken
+    ? {
+        send: async (text: string): Promise<boolean> => {
+          const id = chatId();
+          if (!id) return false;
+          return createTelegramNotifier({ botToken: cfg.tontonBotToken, chatId: id }, log).notifyAdmin(text);
+        },
+      }
     : null;
-  const monitor = createMonitor(core, tg ? { send: (t) => tg.notifyAdmin(t) } : null, { info: (m) => log.info(m), warn: (m) => log.warn(m) });
+  const monitor = createMonitor(core, notifier, { info: (m) => log.info(m), warn: (m) => log.warn(m) });
   const spoofLog = (m: string) => log.info(m);
   let onRecharge: (() => void) | null = null;
 
@@ -89,6 +138,20 @@ export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) 
       process.on("uncaughtException", (err) => {
         void monitor.fail(generic("processus", "uncaughtException", `arrêt brutal évité : ${String(err?.message ?? err).slice(0, 140)}`, "critique")).catch(() => undefined);
       });
+    },
+
+    /** Appairage du bot de Tonton : appelé toutes les 30 s tant qu'aucune conversation n'est retenue. */
+    async pairTick(): Promise<void> {
+      if (!cfg.tontonBotToken || cfg.tontonChatId) return;
+      try {
+        const r = await pairWithTelegram(core, cfg.tontonBotToken);
+        if (r.paired && monitor.getState("tg_paired_logged") !== "1") {
+          monitor.setState("tg_paired_logged", "1");
+          log.info("monitor_telegram_appaire");
+        }
+      } catch (e) {
+        log.warn({ err: String(e).slice(0, 120) }, "monitor_pairing_failed");
+      }
     },
 
     /** Contrôle toutes les 5 min. Aucun appel Kimi payant : le solde se lit sur l'API de facturation. */

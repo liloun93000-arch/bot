@@ -37,6 +37,7 @@ export default async function ProtectedLayout({ children }: { children: React.Re
     { href: "/admin/manager-ia", label: "Apprentissage IA", icon: "brain", badge: enAttenteJacob, tone: "amber" },
     { href: "/admin/sources", label: "Liens de suivi", icon: "chart" },
     { href: "/admin/conso", label: "Consommation Kimi", icon: "chart" },
+    { href: "/admin/incidents", label: "Incidents techniques", icon: "help" },
     { href: "/admin/compta", label: "Compta", icon: "layers" },
     { href: "/admin/rendez-vous", label: "Rendez-vous", icon: "headset" },
     { href: "/admin/medias", label: "Photos clients", icon: "image" },

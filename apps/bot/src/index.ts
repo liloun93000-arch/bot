@@ -26,6 +26,7 @@ import { seedKnowledgeBase } from "./kb-seed";
 import { relanceTick } from "./relance";
 import { resendFailedMessages } from "./resend-failed";
 import { answerUnanswered } from "./catchup";
+import { setupMonitoring } from "./monitoring";
 import { templateCatchup } from "./template-catchup";
 import { dirname, join } from "node:path";
 import { SalesAgent } from "./agent";
@@ -51,6 +52,14 @@ async function main(): Promise<void> {
   patchCatalogue(core, log);
   patchOgFactory(core, log);
   patchAppleNoMoq(core, log);
+
+  // Responsable informatique : détection des pannes réelles + alertes Telegram (aucun appel à Kimi).
+  const mon = setupMonitoring(
+    core,
+    { tontonBotToken: config.TONTON_TG_BOT_TOKEN, tontonChatId: config.TONTON_TG_CHAT_ID, apiKey: config.ANTHROPIC_API_KEY, baseUrl: config.ANTHROPIC_BASE_URL },
+    log,
+  );
+  mon.installProcessGuards();
   // Templates WhatsApp (relance hors fenêtre 24 h) : retrouve le compte WABA, journalise l'état réel chez Meta et
   // soumet le template de relance s'il n'existe pas. En arrière-plan : ne retarde jamais le démarrage.
   void (async () => {
@@ -92,13 +101,14 @@ async function main(): Promise<void> {
       apiBase: config.GRAPH_API_BASE,
       token: config.WHATSAPP_TOKEN,
       phoneNumberId: config.PHONE_NUMBER_ID,
+      onSendResult: (r) => mon.onSendResult(r),
     },
     gate,
     log,
   );
 
   // Chaque appel LLM est compté et facturé au client (montant = coût interne × marge).
-  const llm = withUsageMetering(
+  const llm = mon.wrapLlm(withUsageMetering(
     createLlmClient({
       apiKey: config.ANTHROPIC_API_KEY,
       baseUrl: config.ANTHROPIC_BASE_URL || undefined,
@@ -110,7 +120,7 @@ async function main(): Promise<void> {
       markup: config.LLM_MARKUP,
     },
     (usage) => recordUsage(core, usage),
-  );
+  ));
 
   // Plus aucune notion d'abonnement : le service n'est jamais suspendu et aucun débit n'est généré.
   const billingEnforced = false;
@@ -172,6 +182,7 @@ async function main(): Promise<void> {
     config.DEBOUNCE_MS,
     handler,
     (err, waId) => {
+      mon.onBatchError(err, waId);
       log.error({ waId, err: String(err) }, `batch_processing_error wa=${waId} err=${String(err).slice(0, 400)} stack=${String((err as Error)?.stack ?? "").split("\n").slice(1, 4).join(" | ").slice(0, 400)}`);
     },
     // Un message qui arrive pendant que le bot rédige rend sa réponse
@@ -184,6 +195,7 @@ async function main(): Promise<void> {
     core,
     queue,
     log,
+    onStatus: (st) => mon.onStatus(st),
     processMedia: (input) =>
       processInboundMedia(
         {
@@ -231,6 +243,13 @@ async function main(): Promise<void> {
   };
   kimiTick();
   const kimiTimer = setInterval(kimiTick, 10 * 60 * 1000);
+  // Surveillance technique toutes les 5 min (gratuite : aucun appel IA).
+  mon.setOnRecharge(() => {
+    void answerUnanswered({ core, push: (waId, item) => queue.push(waId, item), isDirector: (waId) => isDirector(core, waId), log: { info: (m) => log.info(m) } }).catch(() => undefined);
+  });
+  const monitorTimer = setInterval(() => void mon.tick(), 5 * 60 * 1000);
+  monitorTimer.unref?.();
+  setTimeout(() => void mon.tick(), 45_000);
   kimiTimer.unref?.();
 
   // Réactivation automatique du bot après inactivité en mode humain.

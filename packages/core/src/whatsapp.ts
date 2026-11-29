@@ -139,6 +139,8 @@ export interface WhatsAppClientOptions {
   minGapMs?: number;
   maxRetries?: number;
   fetchFn?: typeof fetch;
+  /** Surveillance : appelé après CHAQUE envoi (réussi ou refusé). Ne doit jamais lever. */
+  onSendResult?: (r: { ok: boolean; kind: string; status?: number; metaCode?: number | string; body?: string; network?: boolean }) => void;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -379,6 +381,7 @@ export class WhatsAppClient {
       } catch (err) {
         if (attempt === this.maxRetries) {
           this.log.error({ waId, kind, err: String(err) }, "whatsapp_send_network_error");
+          try { this.opts.onSendResult?.({ ok: false, kind, network: true, body: String(err) }); } catch { /* jamais bloquant */ }
           return { sent: false, reason: "network_error" };
         }
         await sleep(this.backoff(attempt));
@@ -391,6 +394,7 @@ export class WhatsAppClient {
         };
         const messageId = body.messages?.[0]?.id;
         logDecision(this.log, "message_sent", { waId, kind, messageId });
+        try { this.opts.onSendResult?.({ ok: true, kind }); } catch { /* jamais bloquant */ }
         return { sent: true, messageId };
       }
 
@@ -407,6 +411,7 @@ export class WhatsAppClient {
         continue;
       }
       const metaCode = metaErrorCode(errorBody);
+      try { this.opts.onSendResult?.({ ok: false, kind, status: response.status, ...(metaCode !== undefined ? { metaCode } : {}), body: errorBody.slice(0, 300) }); } catch { /* jamais bloquant */ }
       this.log.error(
         { waId, kind, status: response.status, metaCode, body: errorBody.slice(0, 500) },
         `whatsapp_send_failed to=${waId} kind=${kind} http=${response.status} code=${metaCode ?? "?"} body=${errorBody.slice(0, 300)}`,

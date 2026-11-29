@@ -13,6 +13,9 @@ const envSchema = z.object({
   ADMIN_WHATSAPP_NUMBER: z.string().default(""),
   ADMIN_TG_CHAT_ID: z.string().default(""),
   TELEGRAM_BOT_TOKEN: z.string().default(""),
+  /** Bot Telegram DÉDIÉ au responsable informatique d'Arbi Jacob (Tonton) : alertes techniques. Vide = pas d'envoi. */
+  TONTON_TG_BOT_TOKEN: z.string().default(""),
+  TONTON_TG_CHAT_ID: z.string().default(""),
   DASHBOARD_URL: z.string().default(""),
   RESEND_API_KEY: z.string().default(""),
   ALERT_EMAIL_FROM: z.string().default(""),

@@ -1,0 +1,14 @@
+name = "jacob-uptime"
+main = "index.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+HEALTH_URL = "https://REMPLACER-PAR-LE-DOMAINE-RAILWAY/health"
+
+[[kv_namespaces]]
+binding = "STATE"
+id = "REMPLACER-PAR-L-ID-DU-KV"
+# Secrets (jamais dans ce fichier) : wrangler secret put TG_BOT_TOKEN ; wrangler secret put TG_CHAT_ID

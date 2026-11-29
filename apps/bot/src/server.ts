@@ -26,6 +26,8 @@ export interface ServerDeps {
   queue: InboundQueue;
   log: Logger;
   /** Télécharge, archive et transcrit un média entrant (photos, vocaux). */
+  /** Surveillance : accusés de livraison (échecs Meta, réussites). */
+  onStatus?: (s: { status: string; code?: number | undefined; message?: string | undefined; to?: string | undefined }) => void;
   processMedia?: (input: {
     wamid: string;
     mediaId: string;
@@ -82,6 +84,7 @@ export function recordStatuses(
   core: Pick<Core, "delivery">,
   statuses: z.infer<typeof webhookStatusSchema>[],
   log?: { info: (msg: string) => void },
+  onStatus?: (s: { status: string; code?: number | undefined; message?: string | undefined; to?: string | undefined }) => void,
 ): number {
   let recorded = 0;
   for (const s of statuses) {
@@ -91,6 +94,7 @@ export function recordStatuses(
     if (s.status === "failed") {
       log?.info(`delivery_failed to=${s.recipient_id ?? "?"} code=${err?.code ?? "?"} titre=${String(err?.title ?? "").slice(0, 120)} message=${String(err?.message ?? "").slice(0, 300)}`);
     }
+    try { onStatus?.({ status: s.status, code: err?.code, message: err?.message ?? err?.title, to: s.recipient_id }); } catch { /* jamais bloquant */ }
     core.delivery.record({
       wamid: s.id,
       status: s.status,
@@ -259,7 +263,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         const value = change.value;
         if (value.statuses?.length) {
           try {
-            const recorded = recordStatuses(core, value.statuses, log);
+            const recorded = recordStatuses(core, value.statuses, log, deps.onStatus);
             log.debug({ count: value.statuses.length, recorded }, "statuses_received");
           } catch (err) {
             // Un accusé non enregistré ne doit jamais faire échouer le webhook.

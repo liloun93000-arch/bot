@@ -43,6 +43,18 @@ describe("alertes crédit Kimi", () => {
     await evaluateCredit(t.core, t.store, snap(8), snap(4), t.send);
     expect(t.sent).toHaveLength(1);
   });
+  it("zéro : pas de doublon (l'incident critique du moniteur s'en charge), puis alerte si recharge insuffisante", async () => {
+    const t = mk();
+    await evaluateCredit(t.core, t.store, snap(0), snap(3), t.send);
+    expect(t.sent).toHaveLength(0);
+    await evaluateCredit(t.core, t.store, snap(8), snap(0), t.send);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toContain("Projet : ARBI JACOB");
+    const u = mk();
+    await evaluateCredit(u.core, u.store, snap(0), snap(3), u.send);
+    await evaluateCredit(u.core, u.store, snap(60), snap(0), u.send);
+    expect(u.sent).toHaveLength(0);
+  });
   it("échec d'envoi : on retentera au relevé suivant", async () => {
     const t = mk();
     let ok = false;

@@ -43,13 +43,14 @@ export function formatCreditAlert(level: 10 | 5, snap: KimiSnap, st: ReturnType<
   const lines = [
     level === 5 ? "🔴 JACOB — CRÉDIT KIMI URGENT" : "🟠 JACOB — CRÉDIT KIMI BAS",
     "",
+    "Projet : ARBI JACOB",
     `Niveau : ${level === 5 ? "URGENT (seuil 5 USD)" : "préventif (seuil 10 USD)"}`,
     `Solde disponible : ${usd(snap.available)}`,
     `Vérifié le : ${stamp(snap.ts)}`,
   ];
   if (st.conso24 !== null) lines.push(`Consommation récente : ${usd(st.conso24)} sur ${Math.round(st.windowH)} h`);
   if (st.autonomieH !== null) lines.push(`Autonomie estimée : ${fmtDuration(st.autonomieH)} au rythme actuel`);
-  lines.push("", level === 5 ? "Rechargez le compte Kimi maintenant pour éviter que Jacob cesse de répondre." : "Pensez à recharger le compte Kimi prochainement.");
+  lines.push("", level === 5 ? "Conséquence : sans recharge, Jacob cessera bientôt de répondre aux clients. Rechargez le compte Kimi maintenant." : "Conséquence : aucune pour l'instant. Pensez à recharger le compte Kimi prochainement.");
   return lines.join("\n");
 }
 
@@ -62,7 +63,17 @@ export async function evaluateCredit(
   send: (text: string) => Promise<boolean>,
 ): Promise<string | null> {
   const level: 0 | 10 | 5 = snap.available <= CREDIT_URGENT ? 5 : snap.available <= CREDIT_WARN ? 10 : 0;
-  const notified = Number(store.get("credit_level") ?? "0") as 0 | 10 | 5;
+  const raw = store.get("credit_level") ?? "0";
+  // Solde à zéro : l'alerte CRITIQUE (et le message de reprise) viennent de l'incident technique du moniteur ; ici on ne fait que mémoriser l'état.
+  if (snap.available <= 0) {
+    store.set("credit_level", "0z");
+    return null;
+  }
+  const notified = (raw === "0z" ? 0 : Number(raw)) as 0 | 10 | 5;
+  if (raw === "0z" && level === 0) {
+    store.set("credit_level", "0");
+    return null;
+  }
   const recharged = !!prev && snap.available > prev.available + 0.5;
 
   if (level === 0) {

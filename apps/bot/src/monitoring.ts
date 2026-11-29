@@ -173,6 +173,7 @@ export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) 
             await monitor.fail({ ...classifyLlmError({ status: 402, message: "insufficient balance" }), cause: "solde Kimi à zéro (relevé direct du compte)." });
           } else if (before && before.available <= 0 && snap.available > 0) {
             spoofLog("monitor_recharge_detectee");
+            await monitor.resolve("kimi_credits", () => monitor.unanswered(), "le compte Kimi a été rechargé");
             onRecharge?.();
           }
         } catch (e) {

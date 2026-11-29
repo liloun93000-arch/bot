@@ -196,9 +196,9 @@ export async function listPhoneNumbers(env: { token?: string; wabaId?: string; p
     const waba = env.wabaId;
     if (!env.token || !waba) return "sans_token_ou_waba";
     const base = env.apiBase ?? "https://graph.facebook.com/v21.0";
-    const res = await fetch(`${base}/${waba}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,status,platform_type&limit=20`, { headers: { Authorization: `Bearer ${env.token}` } });
+    const res = await fetch(`${base}/${waba}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,status,platform_type,name_status,code_verification_status,account_mode,messaging_limit_tier,throughput,last_onboarded_time,webhook_configuration,is_official_business_account&limit=20`, { headers: { Authorization: `Bearer ${env.token}` } });
     const j = (await res.json()) as { data?: Array<Record<string, string>>; error?: { message?: string } };
     if (!res.ok) return `erreur_http_${res.status} ${String(j.error?.message ?? "").slice(0, 120)}`;
-    return (j.data ?? []).map((n) => `${n.id}${n.id === env.phoneNumberId ? "(CONFIGURÉ)" : ""}|${n.display_phone_number}|${n.verified_name}|${n.status}|${n.quality_rating}`).join(" ; ") || "aucun";
+    return (j.data ?? []).map((n) => `${n.id}${n.id === env.phoneNumberId ? "(CONFIGURÉ)" : ""}|${n.display_phone_number}|nom=${n.verified_name}|statut_nom=${n.name_status}|etat=${n.status}|mode=${n.account_mode}|plateforme=${n.platform_type}|palier=${n.messaging_limit_tier}|ajoute=${n.last_onboarded_time}|webhook=${JSON.stringify(n.webhook_configuration ?? {}).replace(/\"/g, "'")}`).join(" ;; ") || "aucun";
   } catch (e) { return `exception ${String(e).slice(0, 100)}`; }
 }

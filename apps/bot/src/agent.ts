@@ -27,7 +27,8 @@ import { buildDynamicContext, buildStaticPrompt } from "./prompt";
 import { executeTool, exposedTools, type ToolContext } from "./tools";
 import { knowledgeIndex, planPreload, renderSections, splitKnowledge, sqliteConsultStore, type ConsultStore, type KnowledgeSplit } from "./knowledge-sections";
 import { stripMarkdown } from "./format";
-import { claimsHandoffToJacob, escalateAndAck, isPaymentStage, looksLikeNoAnswer, stripJacobNumbers } from "./escalation";
+import { claimsHandoffToJacob, escalateAndAck, isPaymentStage,
+  isPaymentReply, looksLikeNoAnswer, stripJacobNumbers } from "./escalation";
 
 interface HistoryRow {
   role: string;
@@ -322,7 +323,7 @@ export class SalesAgent {
     ];
     // Script V9.1, section 11 : le numéro de Jacob est permis au moment du PAIEMENT (paiement autrement
     // que par carte, offre personnelle hors boutique). Partout ailleurs, il est retiré.
-    if (isPaymentStage(analysis.combinedText)) return { text: reply, blocked: false };
+    if (isPaymentStage(analysis.combinedText) || isPaymentReply(reply)) return { text: reply, blocked: false };
     const cleaned = stripJacobNumbers(reply, numbers);
     if (cleaned.stripped) {
       logDecision(log, "jacob_number_stripped", { waId });

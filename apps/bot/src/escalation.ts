@@ -184,6 +184,11 @@ export function isPaymentStage(...texts: Array<string | undefined>): boolean {
   return PAYMENT_STAGE_RE.test(normalizeText(texts.filter(Boolean).join(" ")));
 }
 
+/** La réponse du bot elle-même amène le client à PAYER auprès de Jacob (règle « Paiement » du script) : le numéro y est autorisé. */
+export function isPaymentReply(reply: string): boolean {
+  return /\b(payer|paie|paye|paiement|regler|reglement|virement|encaiss)/.test(normalizeText(reply));
+}
+
 /** Chiffres significatifs d'un numéro (9 derniers) — compare « +33 7 78… » et « 07 78… ». */
 export function phoneTail(n: string): string {
   return n.replace(/\D/g, "").slice(-9);

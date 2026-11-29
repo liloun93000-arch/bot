@@ -1,3 +1,4 @@
+import { renderSections, type ConsultStore, type KnowledgeSplit } from "./knowledge-sections";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   isRealQuestion,
@@ -72,9 +73,24 @@ export async function sendNiveau4(
  * modèle lui-même dans les deux cas de la section 11 (pas de message niveau 4 figé).
  * niveau4_humain / get_offer / send_menu restent exécutables pour compatibilité.
  */
-export function exposedTools(): Anthropic.Messages.Tool[] {
-  return [...toolDefinitions.filter((t) => ["send_file", "save_lead", "raise_alert"].includes(t.name)), askDirectorTool, offtopicTool];
+export function exposedTools(opts: { knowledge?: boolean } = {}): Anthropic.Messages.Tool[] {
+  const base = [...toolDefinitions.filter((t) => ["send_file", "save_lead", "raise_alert"].includes(t.name)), askDirectorTool, offtopicTool];
+  return opts.knowledge ? [...base, knowledgeTool] : base;
 }
+
+export const knowledgeTool: Anthropic.Messages.Tool = {
+  name: "consulter_connaissances",
+  description:
+    "Récupère le TEXTE INTÉGRAL de sections du script listées dans « SECTIONS DU SCRIPT CONSULTABLES À LA DEMANDE » (fournisseurs, formations, agents, offres personnelles de Jacob, logistique, affiliés). À appeler AVANT de répondre dès que la conversation touche à l'un de ces sujets, avec TOUTES les sections utiles en un seul appel (plusieurs prestations, changement de sujet, question croisée). Si tu hésites sur la section utile ou si le résultat est insuffisant, rappelle-le avec d'autres sections ou avec tout = true.",
+  input_schema: {
+    type: "object",
+    properties: {
+      sections: { type: "array", items: { type: "integer" }, description: "Numéros des sections voulues (ex. [38, 40])" },
+      tout: { type: "boolean", description: "true = toutes les sections consultables (en cas de doute ou de demande très large)" },
+    },
+  },
+};
+const knowledgeSchema = z.object({ sections: z.array(z.coerce.number().int()).optional(), tout: z.boolean().optional() });
 
 export const toolDefinitions: Anthropic.Messages.Tool[] = [
   {
@@ -210,6 +226,8 @@ export interface ToolContext {
   /** Positionné à true si une alerte/niveau4 a été déclenché pendant le tour. */
   flags: { alertFired: boolean; niveau4Sent: boolean; escalationAckSent?: boolean };
   lastClientMessage: string;
+  /** Mode « sections » : base découpée, sections déjà fournies à ce tour, mémoire des sujets abordés. */
+  knowledge?: { split: KnowledgeSplit; provided: Set<number>; store: ConsultStore };
 }
 
 export { recentClientPhotos } from "./escalation";
@@ -355,6 +373,26 @@ export async function executeTool(
       return result.deduped
         ? "Une alerte est déjà ouverte pour ce client : Jacob est prévenu. Ne répète pas l'annonce ; réponds simplement à ce que le client vient de dire (s'il dit juste merci / ok, une réponse très courte suffit). Jamais son numéro."
         : "Alerte envoyée à Jacob. Dis au client EN UNE SEULE PHRASE que Jacob a été prévenu et reviendra vers lui rapidement, sans numéro ni détail.";
+    }
+
+    case "consulter_connaissances": {
+      const k = ctx.knowledge;
+      if (!k) return "Le script complet est déjà dans ton contexte : aucune consultation nécessaire.";
+      const parsed = knowledgeSchema.safeParse(input);
+      if (!parsed.success) return "Erreur : `sections` doit être une liste de numéros (ou tout = true).";
+      const all = [...k.split.sections.keys()].sort((a, b) => a - b);
+      const asked = parsed.data.tout ? all : (parsed.data.sections ?? []);
+      const unknown = asked.filter((n) => !k.split.sections.has(n));
+      const valid = asked.filter((n) => k.split.sections.has(n));
+      const fresh = valid.filter((n) => !k.provided.has(n));
+      const already = valid.filter((n) => k.provided.has(n));
+      for (const n of fresh) k.provided.add(n);
+      if (valid.length > 0) k.store.remember(waId, valid);
+      logDecision(log, "knowledge_consulte", { waId, sections: valid.join(","), nouvelles: fresh.join(","), inconnues: unknown.join(","), tout: Boolean(parsed.data.tout) });
+      if (valid.length === 0) return `Aucune section valide. Sections consultables : ${all.join(", ")}. Rappelle l'outil avec des numéros de cette liste, ou tout = true.`;
+      const head = already.length > 0 ? `(Déjà dans ton contexte : section${already.length > 1 ? "s" : ""} ${already.join(", ")}.)\n\n` : "";
+      const note = unknown.length > 0 ? `\n\n(Numéros ignorés, inexistants : ${unknown.join(", ")}.)` : "";
+      return fresh.length === 0 ? `${head}Tout ce que tu demandes est déjà dans ton contexte ci-dessus : utilise-le.` : `${head}${renderSections(k.split, fresh)}${note}`;
     }
 
     case "hors_sujet": {

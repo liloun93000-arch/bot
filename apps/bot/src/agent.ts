@@ -25,6 +25,7 @@ import {
 import type { Analysis } from "./brain";
 import { buildDynamicContext, buildStaticPrompt } from "./prompt";
 import { executeTool, exposedTools, type ToolContext } from "./tools";
+import { knowledgeIndex, planPreload, renderSections, splitKnowledge, sqliteConsultStore, type ConsultStore, type KnowledgeSplit } from "./knowledge-sections";
 import { stripMarkdown } from "./format";
 import { claimsHandoffToJacob, escalateAndAck, isPaymentStage, looksLikeNoAnswer, stripJacobNumbers } from "./escalation";
 
@@ -111,11 +112,19 @@ export interface AgentResult {
  */
 const MAX_REGENERATIONS = 8;
 
+/** « sections » (défaut) ou « full » (ancien fonctionnement : script complet à chaque appel). */
+function knowledgeMode(): "sections" | "full" {
+  return (process.env.KNOWLEDGE_MODE ?? "sections").trim().toLowerCase() === "full" ? "full" : "sections";
+}
+
 export class SalesAgent {
   private staticPrompt = "";
   private allowed = new Set<string>();
   private fromOnlyAmounts = new Set<string>();
   private versionStamp = "";
+  /** Mode « sections » : script permanent + sections consultables à la demande (null = script complet, ancien fonctionnement). */
+  private knowledge: KnowledgeSplit | null = null;
+  private consultStore: ConsultStore | null = null;
   /** Générations en cours, par contact : permet de les couper à la volée. */
   private readonly inFlight = new Map<string, AbortController>();
   private readonly maxTokens: number;
@@ -164,12 +173,24 @@ export class SalesAgent {
       // Sans ça, un fichier ajouté ou désactivé n'apparaîtrait pas dans le
       // prompt tant que le bot n'a pas redémarré.
       `:${botFileStamp.n}:${botFileStamp.m}` +
-      `:mia${core.settings.get("manager_ia_actif") ? 1 : 0}`;
+      `:mia${core.settings.get("manager_ia_actif") ? 1 : 0}` +
+      `:km${knowledgeMode()}`;
     if (stamp === this.versionStamp) return;
     const catalogue = core.catalogue.current().contenu;
     const rows = core.pricing.active();
+    // Retour immédiat à l'ancien fonctionnement : variable Railway KNOWLEDGE_MODE=full (script complet à chaque appel).
+    const split = knowledgeMode() === "sections" ? splitKnowledge(catalogue) : null;
+    this.knowledge = split;
+    if (split && !this.consultStore) this.consultStore = sqliteConsultStore(core.sqlite);
+    const promptCatalogue = split ? split.core + knowledgeIndex(split) : catalogue;
+    logDecision(this.deps.log, "knowledge_mode", {
+      mode: split ? "sections" : "full",
+      demande: knowledgeMode(),
+      fullChars: catalogue.length,
+      promptChars: promptCatalogue.length,
+    });
     this.staticPrompt = buildStaticPrompt(
-      catalogue,
+      promptCatalogue,
       rows,
       core.documents.actifs(),
       core.examples.actifs(20),
@@ -454,8 +475,25 @@ export class SalesAgent {
     ) + (core.alerts.hasOpenFor(waId)
       ? "\n- ALERTE DÉJÀ OUVERTE pour ce client : Jacob est prévenu et va reprendre la conversation ici. Ne recrée pas d'alerte et ne répète pas l'annonce ; continue sur ce que tu peux traiter."
       : "") + (analysis.subjectUnknown ? `\n\n${qualificationHint(analysis.stalledRounds)}` : "");
+    // Mode « sections » : sections utiles préchargées (indices du message + sujets déjà abordés avec ce client),
+    // Kimi pouvant en demander d'autres avec consulter_connaissances.
+    let knowledgeCtx: ToolContext["knowledge"];
+    let preloadBlock = "";
+    if (this.knowledge && this.consultStore) {
+      const previous = this.consultStore.recent(waId, 14 * 86_400_000, 3);
+      const text = `${analysis.combinedText} ${state.serviceEnCours ?? ""} ${state.offresPresentees.join(" ")}`;
+      const preload = planPreload(this.knowledge, text, previous);
+      knowledgeCtx = { split: this.knowledge, provided: new Set(preload), store: this.consultStore };
+      if (preload.length > 0) {
+        this.consultStore.remember(waId, preload);
+        preloadBlock = `# Sections du script déjà chargées pour cette conversation (texte intégral, fait foi)\n\n${renderSections(this.knowledge, preload)}`;
+        logDecision(log, "knowledge_preload", { waId, sections: preload.join(",") });
+      }
+    }
+    toolCtx.knowledge = knowledgeCtx;
     const system: Anthropic.Messages.TextBlockParam[] = [
       { type: "text", text: this.staticPrompt, cache_control: { type: "ephemeral" } },
+      ...(preloadBlock ? [{ type: "text" as const, text: preloadBlock }] : []),
       { type: "text", text: dynamicContext },
     ];
 
@@ -470,7 +508,7 @@ export class SalesAgent {
           model,
           max_tokens: budget,
           system,
-          tools: exposedTools(),
+          tools: exposedTools({ knowledge: Boolean(this.knowledge) }),
           // Prix justes sur un long script : température basse à modérée (notice V9.1, §5).
           temperature: 0.4,
           messages,

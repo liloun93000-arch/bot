@@ -1,3 +1,4 @@
+import { runAuditDump } from "./audit-dump";
 import {
   createCore,
   refreshKimiBalance,
@@ -60,6 +61,12 @@ async function main(): Promise<void> {
     log,
   );
   mon.installProcessGuards();
+  // Audit commercial ponctuel (lecture seule, anonymisé, sans Kimi) : seulement si AUDIT_DUMP=1.
+  if (process.env.AUDIT_DUMP === "1") {
+    setTimeout(() => {
+      void runAuditDump(core, log).catch((e) => log.error(`audit_echec ${String(e).slice(0, 200)}`));
+    }, 40_000);
+  }
   // Templates WhatsApp (relance hors fenêtre 24 h) : retrouve le compte WABA, journalise l'état réel chez Meta et
   // soumet le template de relance s'il n'existe pas. En arrière-plan : ne retarde jamais le démarrage.
   void (async () => {

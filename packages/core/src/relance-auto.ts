@@ -31,6 +31,14 @@ export interface RelanceConfig {
   templateHorsFenetre: boolean;
   templateName: string;
   personnaliser: boolean;
+  /** Nombre maximal de relances automatiques consécutives sans réponse du client (défaut 2 : ~24 h puis ~72 h). */
+  maxRelances: number;
+  /** Délai avant la 2e relance, compté depuis la 1re (défaut 48 h). */
+  delai2Ms: number;
+  /** Relancer une fois un client resté silencieux après un message de Jacob (conversation en mode humain). */
+  apresJacob: boolean;
+  /** Silence minimal avant cette relance (défaut 48 h). */
+  apresJacobMs: number;
 }
 
 export function relanceConfig(core: Core): RelanceConfig {
@@ -48,6 +56,10 @@ export function relanceConfig(core: Core): RelanceConfig {
     templateHorsFenetre: core.settings.get("relance_auto_template_hors_fenetre") !== false,
     templateName: String(core.settings.get("relance_template_name") ?? "").trim(),
     personnaliser: core.settings.get("relance_auto_personnaliser") !== false,
+    maxRelances: (() => { const n = Math.round(Number(core.settings.get("relance_auto_max"))); return Number.isFinite(n) && n >= 1 ? Math.min(3, n) : 2; })(),
+    delai2Ms: (() => { const n = Number(core.settings.get("relance_auto_delai2_h")); return (Number.isFinite(n) && n >= 12 ? Math.min(168, n) : 48) * H; })(),
+    apresJacob: core.settings.get("relance_auto_apres_jacob") !== false,
+    apresJacobMs: (() => { const n = Number(core.settings.get("relance_auto_apres_jacob_h")); return (Number.isFinite(n) && n >= 12 ? Math.min(168, n) : 48) * H; })(),
   };
 }
 
@@ -118,6 +130,9 @@ export interface RelanceCandidate {
   waId: string;
   baseMsgId: number;
   baseTs: number;
+  /** Silence nécessaire avant l'envoi pour ce cas (1re relance, 2e relance, reprise après Jacob). */
+  delaiMs: number;
+  rang: "premiere" | "seconde" | "apres_jacob";
 }
 
 export interface RelanceVerdict {
@@ -183,12 +198,14 @@ function relanceMsgIds(core: Core, waId: string): Set<number> {
  * Décide si ce contact doit être relancé MAINTENANT (hors heures calmes et fenêtre 24 h, vérifiées à part).
  * Fonction pure sur la base : aucun envoi.
  */
-export function evaluateRelanceEligibility(core: Core, waId: string, now: number, cfg: RelanceConfig): RelanceVerdict {
+export function evaluateRelanceEligibility(core: Core, waId: string, now: number, cfg: RelanceConfig, opts: { planning?: boolean } = {}): RelanceVerdict {
   const contact = core.sqlite
     .prepare(`SELECT opt_out, mode_humain FROM contacts WHERE wa_id = ?`)
     .get(waId) as { opt_out: number; mode_humain: number } | undefined;
   if (!contact || contact.opt_out) return { ok: false, reason: "opt_out" };
-  if (contact.mode_humain) return { ok: false, reason: "mode_humain" };
+  // Conversation reprise par Jacob : une seule relance, uniquement si Jacob a écrit en dernier (voir plus bas).
+  const humain = !!contact.mode_humain;
+  if (humain && !cfg.apresJacob) return { ok: false, reason: "mode_humain" };
   if (core.alerts.hasOpenFor(waId)) return { ok: false, reason: "alerte_ouverte" };
 
   const last = core.sqlite
@@ -196,12 +213,22 @@ export function evaluateRelanceEligibility(core: Core, waId: string, now: number
     .get(waId) as LastMsg | undefined;
   if (!last) return { ok: false, reason: "aucun_message_client" };
   if (last.role === "user") return { ok: false, reason: "client_a_repondu" };
-  if (relanceMsgIds(core, waId).has(last.id)) return { ok: false, reason: "dernier_message_relance" };
+  if (humain && last.role !== "human") return { ok: false, reason: "mode_humain" };
+  if (humain && relanceMsgIds(core, waId).has(last.id)) return { ok: false, reason: "dernier_message_relance" };
 
   const lastUser = core.sqlite
     .prepare(`SELECT contenu, ts FROM messages WHERE wa_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1`)
     .get(waId) as { contenu: string; ts: number } | undefined;
   if (!lastUser) return { ok: false, reason: "aucun_message_client" };
+
+  // Rang de la relance : 1re, 2e (le dernier message est notre relance, restée sans réponse) ou reprise après Jacob.
+  let rang: RelanceCandidate["rang"] = humain ? "apres_jacob" : "premiere";
+  if (!humain && relanceMsgIds(core, waId).has(last.id)) {
+    const sentSince = [...relanceMsgIds(core, waId)].filter((id) => id > (core.sqlite.prepare(`SELECT MAX(id) AS id FROM messages WHERE wa_id = ? AND role = 'user'`).get(waId) as { id: number | null }).id!).length;
+    if (sentSince >= cfg.maxRelances) return { ok: false, reason: "dernier_message_relance" };
+    rang = "seconde";
+  }
+  const delaiMs = rang === "seconde" ? cfg.delai2Ms : rang === "apres_jacob" ? cfg.apresJacobMs : cfg.delaiMs;
 
   const dejaFaite = core.sqlite
     .prepare(`SELECT 1 FROM auto_relances WHERE wa_id = ? AND base_msg_id = ? AND statut IN ('envoyee','echec')`)
@@ -222,10 +249,12 @@ export function evaluateRelanceEligibility(core: Core, waId: string, now: number
   if (!relanceContext(core, waId).pertinent) return { ok: false, reason: "sans_interet" };
 
   const silence = now - last.ts;
-  if (silence < cfg.delaiMs) return { ok: false, reason: "pas_encore" };
-  if (silence > cfg.delaiMs + RELANCE_MAX_RETARD_MS) return { ok: false, reason: "trop_ancienne" };
+  if (!opts.planning) {
+    if (silence < delaiMs) return { ok: false, reason: "pas_encore" };
+    if (silence > delaiMs + RELANCE_MAX_RETARD_MS) return { ok: false, reason: "trop_ancienne" };
+  }
 
-  return { ok: true, candidate: { waId, baseMsgId: last.id, baseTs: last.ts } };
+  return { ok: true, candidate: { waId, baseMsgId: last.id, baseTs: last.ts, delaiMs, rang } };
 }
 
 /** true si le client peut encore recevoir un texte libre (fenêtre de service de 24 h ouverte). */
@@ -245,7 +274,7 @@ export function planRelances(core: Core, now: number = Date.now()): { planifiees
   if (!cfg.actif) return { planifiees, annulees };
 
   // Dernier message de chaque conversation récente, quand il est sortant.
-  const since = now - cfg.delaiMs - RELANCE_MAX_RETARD_MS;
+  const since = now - Math.max(cfg.delaiMs, cfg.delai2Ms, cfg.apresJacobMs) - RELANCE_MAX_RETARD_MS;
   const rows = core.sqlite
     .prepare(
       `SELECT m.wa_id, m.id, m.role, m.ts FROM messages m
@@ -263,15 +292,17 @@ export function planRelances(core: Core, now: number = Date.now()): { planifiees
   for (const r of rows) {
     if (r.role === "user") continue;
     // On évalue « comme si le délai était écoulé » pour savoir si une relance est envisageable.
-    const verdict = evaluateRelanceEligibility(core, r.wa_id, r.ts + cfg.delaiMs, cfg);
+    const verdict = evaluateRelanceEligibility(core, r.wa_id, now, cfg, { planning: true });
     if (!verdict.ok || !verdict.candidate) continue;
-    const res = insert.run(r.wa_id, r.id, r.ts, r.ts + cfg.delaiMs, now) as { changes: number };
+    const when = r.ts + verdict.candidate.delaiMs;
+    if (now > when + RELANCE_MAX_RETARD_MS) continue; // trop ancienne : pas d'envoi massif à l'activation
+    const res = insert.run(r.wa_id, r.id, r.ts, when, now) as { changes: number };
     if (res.changes > 0) planifiees++;
     else {
       const existing = core.sqlite
         .prepare(`SELECT id FROM auto_relances WHERE wa_id = ? AND base_msg_id = ? AND statut = 'planifiee'`)
         .get(r.wa_id, r.id) as { id: number } | undefined;
-      if (existing) reschedule.run(r.ts + cfg.delaiMs, existing.id);
+      if (existing) reschedule.run(when, existing.id);
     }
   }
 

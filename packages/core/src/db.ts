@@ -150,6 +150,10 @@ export const SETTINGS_DEFAULTS = {
    */
   relance_auto_actif: false as boolean,
   relance_auto_delai_h: 12 as number,
+  relance_auto_max: 2 as number,
+  relance_auto_delai2_h: 48 as number,
+  relance_auto_apres_jacob: true as boolean,
+  relance_auto_apres_jacob_h: 48 as number,
   relance_auto_heure_debut: 9 as number,
   relance_auto_heure_fin: 20 as number,
   relance_auto_fuseau: "Europe/Paris" as string,

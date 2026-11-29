@@ -56,7 +56,7 @@ export function isAcceptableRelance(text: string, ctx?: { dernierNous?: string; 
 }
 
 const SYSTEM =
-  "Tu rédiges UN message WhatsApp de relance pour CELLUL'ART, à envoyer à un client qui n'a pas répondu à notre dernier message. " +
+  "Tu rédiges UN message WhatsApp de relance pour ARBI JACOB (le secrétariat de Jacob), à envoyer à un client qui n'a pas répondu à notre dernier message. " +
   "Tu disposes de la vraie conversation : ton message doit être ancré dedans (son sujet précis, ce qu'il a demandé, ce qu'on lui a déjà dit, la dernière question posée) " +
   "et ne doit rien redire de ce qui a déjà été donné. Le silence n'est ni un refus ni une vente perdue : ne le suggère jamais. " +
   "But : savoir avec légèreté s'il est toujours intéressé, s'il y réfléchit encore, s'il lui manque une information, s'il veut continuer ou non — " +
@@ -72,7 +72,7 @@ interface Generated {
 }
 
 /** Texte personnalisé d'après la conversation réelle. Aucun texte de secours : sans texte conforme, on n'envoie rien. */
-async function generateText(deps: RelanceDeps, waId: string): Promise<Generated> {
+async function generateText(deps: RelanceDeps, waId: string, rang: "premiere" | "seconde" | "apres_jacob" = "premiere"): Promise<Generated> {
   const { core, llm, model, log } = deps;
   const ctx = relanceContext(core, waId);
   if (!ctx.pertinent) return { text: null, motif: "Aucun intérêt ni question en attente : relance inutile" };
@@ -83,6 +83,11 @@ async function generateText(deps: RelanceDeps, waId: string): Promise<Generated>
     `Prénom : ${prenom && !/^\d/.test(prenom) ? prenom : "(inconnu)"}`,
     `Sujet en cours : ${ctx.service ?? "non identifié"}`,
     `Avancement commercial : ${ctx.statutLead ?? "aucune fiche"}`,
+    rang === "seconde"
+      ? "Rang : DEUXIÈME relance (la première est restée sans réponse). Sois encore plus léger : une seule petite question simple, ou propose poliment de laisser la porte ouverte (« pas de souci si ce n'est plus d'actualité »). Ne reformule surtout pas la première relance."
+      : rang === "apres_jacob"
+        ? "Rang : Jacob a répondu en dernier au client puis le silence s'est installé. Reprends le fil avec naturel à partir de ce que Jacob lui a dit, sans jamais contredire Jacob ni promettre quoi que ce soit en son nom, et pose UNE question simple sur la suite."
+        : "",
     `Type de situation : ${ctx.type === "question" ? "notre question de qualification est restée sans réponse" : "le client a montré un intérêt"}`,
     ctx.questionEnAttente ? `Dernière question que nous avons posée : ${ctx.questionEnAttente}` : "",
     ctx.faits.length ? `Ce que l'on sait du client : ${ctx.faits.join(" ; ")}` : "",
@@ -118,7 +123,7 @@ const flat = (t: string): string => t.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/
 
 async function sendOne(deps: RelanceDeps, due: DueRelance, now: number): Promise<"sent" | "failed" | "skipped"> {
   const { core, wa, log } = deps;
-  const gen = await generateText(deps, due.waId);
+  const gen = await generateText(deps, due.waId, due.candidate.rang);
   if (!gen.text) {
     closeRelance(core, due.id, "ignoree", gen.motif, now);
     log.info({ waId: due.waId, motif: gen.motif }, "relance_auto_skipped");

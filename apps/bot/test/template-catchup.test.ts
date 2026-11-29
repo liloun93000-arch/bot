@@ -38,10 +38,13 @@ describe("Relance par modèle des réponses jamais livrées", () => {
     t.core.messages.insert("F", "assistant", "livré", "f1", t.now - 3 * H);
     t.core.delivery.record({ wamid: "f1", status: "delivered", ts: t.now, waId: "F" });
     const r = await templateCatchup(t.deps());
-    expect(t.sent).toEqual([["A", "dernière réponse avec saut"], ["B", "pour B"]]);
-    expect(r.trop_longs).toBe(1);
+    expect(t.sent.map((x) => x[0])).toEqual(["A", "B", "E"]);
+    expect(t.sent[0]![1]).toBe("dernière réponse avec saut");
+    expect(t.sent[2]![1].length).toBeLessThanOrEqual(900);
+    expect(t.sent[2]![1]).toContain("Réponds ici pour recevoir la suite");
+    expect(r.tronques).toBe(1);
     await templateCatchup(t.deps());
-    expect(t.sent).toHaveLength(2);
+    expect(t.sent).toHaveLength(3);
   });
 
   it("s'arrête après le test si Meta refuse le premier envoi", async () => {

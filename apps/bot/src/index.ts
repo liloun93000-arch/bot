@@ -17,6 +17,7 @@ import {
   type AlertDeps,
   reclassifyQuestions,
   ensureRelanceTemplate,
+  listPhoneNumbers,
   isDirector,
   RELANCE_TEMPLATE_NAME,
 } from "@arbi/core";
@@ -35,6 +36,8 @@ import { loadConfig } from "./config";
 import { createHandler } from "./handler";
 import { DebounceQueue } from "./queue";
 import { buildServer } from "./server";
+
+let runTemplateCatchup: () => void = () => undefined;
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -76,6 +79,7 @@ async function main(): Promise<void> {
       log.info(
         `meta_templates_check action=${out.action} waba=${out.wabaId ?? "?"} detail=${String(out.detail ?? "").slice(0, 900)} templates=[${out.templates.map((t) => `${t.name}|${t.language}|${t.status}|${t.category ?? ""}`).join(", ")}]`,
       );
+      void listPhoneNumbers(env).then((r) => log.info(`numeros_whatsapp ${r}`));
       // Modèle d'alerte administrateur : vérifie que le nom réglé existe réellement chez Meta (lecture seule, aucun envoi).
       const aName = String(core.settings.get("alert_template_name") ?? "");
       const aLang = String(core.settings.get("alert_template_lang") ?? "fr");
@@ -214,7 +218,10 @@ async function main(): Promise<void> {
     core,
     queue,
     log,
-    onStatus: (st) => mon.onStatus(st),
+    onStatus: (st) => {
+      mon.onStatus(st);
+      if (st.status === "failed" && (st.code === 131047 || st.code === 131042)) setTimeout(() => runTemplateCatchup(), 20_000);
+    },
     processMedia: (input) =>
       processInboundMedia(
         {
@@ -334,16 +341,25 @@ async function main(): Promise<void> {
       log: { info: (m) => log.info(m) },
     }).catch((err) => log.error({ err: String(err) }, "catchup_crashed"));
   }, 90_000);
-  // Relance par modèle approuvé des clients dont la dernière réponse n'a jamais été livrée (un test d'abord).
-  setTimeout(() => {
+  // Relance par modèle approuvé des clients dont la dernière réponse n'a pas pu être livrée (fenêtre de 24 h fermée
+  // ou paiement refusé) : exécutée au démarrage, toutes les 3 minutes, et dès qu'un échec 131047/131042 est signalé.
+  let tplRunning = false;
+  runTemplateCatchup = () => {
+    if (tplRunning) return;
+    tplRunning = true;
     void templateCatchup({
       core,
       sendTemplate: (waId, name, lang, comps) => wa.sendTemplate(waId, name, lang, comps),
       templateName: String(core.settings.get("relance_template_name") ?? ""),
       isDirector: (waId) => isDirector(core, waId),
       log: { info: (m) => log.info(m), warn: (m) => log.warn(m) },
-    }).catch((err) => log.error({ err: String(err) }, "template_catchup_crashed"));
-  }, 150_000);
+    })
+      .catch((err) => log.error(`template_catchup_crashed ${String(err).slice(0, 200)}`))
+      .finally(() => { tplRunning = false; });
+  };
+  setTimeout(() => runTemplateCatchup(), 150_000);
+  const tplTimer = setInterval(() => runTemplateCatchup(), 3 * 60 * 1000);
+  tplTimer.unref?.();
   const relanceTimer = setInterval(() => {
     void relanceTick({ core, wa, llm, model: config.ANTHROPIC_MODEL, log });
   }, 5 * 60 * 1000);

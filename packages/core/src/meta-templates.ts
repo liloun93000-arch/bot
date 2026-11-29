@@ -189,3 +189,16 @@ export async function ensureRelanceTemplate(e: MetaEnv, language = "fr"): Promis
   if (sub.ok) return { action: "soumis", detail: `« ${RELANCE_TEMPLATE_NAME} » soumis à Meta (statut ${sub.status})`, templates: list.templates, wabaId: waba.wabaId };
   return { action: "refuse_par_meta", detail: sub.error ?? "refusé", templates: list.templates, wabaId: waba.wabaId };
 }
+
+/** Lecture seule : numéros WhatsApp rattachés au compte (diagnostic « le client écrit sur un autre numéro »). */
+export async function listPhoneNumbers(env: { token?: string; wabaId?: string; phoneNumberId?: string; apiBase?: string }): Promise<string> {
+  try {
+    const waba = env.wabaId;
+    if (!env.token || !waba) return "sans_token_ou_waba";
+    const base = env.apiBase ?? "https://graph.facebook.com/v21.0";
+    const res = await fetch(`${base}/${waba}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,status,platform_type&limit=20`, { headers: { Authorization: `Bearer ${env.token}` } });
+    const j = (await res.json()) as { data?: Array<Record<string, string>>; error?: { message?: string } };
+    if (!res.ok) return `erreur_http_${res.status} ${String(j.error?.message ?? "").slice(0, 120)}`;
+    return (j.data ?? []).map((n) => `${n.id}${n.id === env.phoneNumberId ? "(CONFIGURÉ)" : ""}|${n.display_phone_number}|${n.verified_name}|${n.status}|${n.quality_rating}`).join(" ; ") || "aucun";
+  } catch (e) { return `exception ${String(e).slice(0, 100)}`; }
+}

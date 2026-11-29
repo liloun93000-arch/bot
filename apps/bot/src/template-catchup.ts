@@ -17,15 +17,26 @@ export interface TemplateCatchupDeps {
   probeWaitMs?: number;
 }
 
-export interface TemplateCatchupReport { envoyes: number; echecs: number; trop_longs: number; ignores: number; arret_test: boolean }
+export interface TemplateCatchupReport { envoyes: number; echecs: number; trop_longs: number; ignores: number; arret_test: boolean; tronques: number }
 
 const flat = (t: string): string => t.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Un modèle WhatsApp accepte ~1000 caractères : au-delà, on garde le début (coupé proprement) et on invite le client à répondre pour la suite. */
+export function shortenForTemplate(text: string, max = 900): string {
+  if (text.length <= max) return text;
+  const tail = " … Réponds ici pour recevoir la suite.";
+  const room = max - tail.length;
+  const cut = text.slice(0, room);
+  const sentence = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+  const base = sentence > room * 0.5 ? cut.slice(0, sentence + 1) : cut.slice(0, Math.max(cut.lastIndexOf(" "), 1));
+  return base.trim() + tail;
+}
+
 export async function templateCatchup(deps: TemplateCatchupDeps): Promise<TemplateCatchupReport> {
   const { core, log } = deps;
   const now = deps.now ?? Date.now();
-  const out: TemplateCatchupReport = { envoyes: 0, echecs: 0, trop_longs: 0, ignores: 0, arret_test: false };
+  const out: TemplateCatchupReport = { envoyes: 0, echecs: 0, trop_longs: 0, ignores: 0, arret_test: false, tronques: 0 };
   if (!deps.templateName.trim()) { log.warn("template_catchup_sans_modele"); return out; }
 
   const rows = core.sqlite
@@ -46,8 +57,10 @@ export async function templateCatchup(deps: TemplateCatchupDeps): Promise<Templa
   for (const r of rows) {
     const c = core.contacts.get(r.waId);
     if (!c || c.optOut || c.modeHumain || deps.isDirector(r.waId)) { out.ignores++; continue; }
-    const text = flat(r.contenu);
-    if (!text || text.length > 900) { out.trop_longs++; continue; }
+    const full = flat(r.contenu);
+    if (!full) { out.trop_longs++; continue; }
+    const text = shortenForTemplate(full);
+    if (text !== full) out.tronques++;
     if (!core.sends.claim(`tplcatchup:${r.wamid}`)) { out.ignores++; continue; }
     const res = await deps.sendTemplate(r.waId, deps.templateName, "fr", [{ type: "body", parameters: [{ type: "text", text }] }]);
     if (!res.sent || !res.messageId) {
@@ -73,6 +86,6 @@ export async function templateCatchup(deps: TemplateCatchupDeps): Promise<Templa
     }
     await sleep(deps.pauseMs ?? 3000);
   }
-  log.info(`template_catchup_report envoyes=${out.envoyes} echecs=${out.echecs} trop_longs=${out.trop_longs} ignores=${out.ignores} arret_test=${out.arret_test}`);
+  log.info(`template_catchup_report envoyes=${out.envoyes} echecs=${out.echecs} trop_longs=${out.trop_longs} ignores=${out.ignores} arret_test=${out.arret_test} tronques=${out.tronques}`);
   return out;
 }

@@ -108,6 +108,7 @@ export function recordStatuses(
   return recorded;
 }
 
+const seenPhoneIds = new Set<string>();
 const webhookSchema = z.looseObject({
   object: z.string(),
   entry: z
@@ -118,6 +119,7 @@ const webhookSchema = z.looseObject({
             z.looseObject({
               field: z.string().optional(),
               value: z.looseObject({
+                metadata: z.looseObject({ phone_number_id: z.string().optional(), display_phone_number: z.string().optional() }).optional(),
                 contacts: z
                   .array(
                     z.looseObject({
@@ -261,6 +263,13 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     for (const entry of parsed.data.entry) {
       for (const change of entry.changes) {
         const value = change.value;
+        {
+          const pid = value.metadata?.phone_number_id;
+          if (pid && !seenPhoneIds.has(pid)) {
+            seenPhoneIds.add(pid);
+            log.info(`webhook_numero_recepteur id=${pid} affiche=${value.metadata?.display_phone_number ?? "?"} configure=${process.env.PHONE_NUMBER_ID === pid ? "OUI" : "NON (les réponses partent d'un autre numéro !)"}`);
+          }
+        }
         if (value.statuses?.length) {
           try {
             const recorded = recordStatuses(core, value.statuses, log, deps.onStatus);

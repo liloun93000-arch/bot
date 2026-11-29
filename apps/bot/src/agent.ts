@@ -183,12 +183,7 @@ export class SalesAgent {
     this.knowledge = split;
     if (split && !this.consultStore) this.consultStore = sqliteConsultStore(core.sqlite);
     const promptCatalogue = split ? split.core + knowledgeIndex(split) : catalogue;
-    logDecision(this.deps.log, "knowledge_mode", {
-      mode: split ? "sections" : "full",
-      demande: knowledgeMode(),
-      fullChars: catalogue.length,
-      promptChars: promptCatalogue.length,
-    });
+    this.deps.log.info(`knowledge_mode mode=${split ? "sections" : "full"} demande=${knowledgeMode()} script_complet=${catalogue.length} car. envoyé_à_chaque_appel=${promptCatalogue.length} car.`);
     this.staticPrompt = buildStaticPrompt(
       promptCatalogue,
       rows,
@@ -487,7 +482,7 @@ export class SalesAgent {
       if (preload.length > 0) {
         this.consultStore.remember(waId, preload);
         preloadBlock = `# Sections du script déjà chargées pour cette conversation (texte intégral, fait foi)\n\n${renderSections(this.knowledge, preload)}`;
-        logDecision(log, "knowledge_preload", { waId, sections: preload.join(",") });
+        log.info(`knowledge_preload sections=${preload.join(",")}`);
       }
     }
     toolCtx.knowledge = knowledgeCtx;

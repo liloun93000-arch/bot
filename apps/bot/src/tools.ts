@@ -388,7 +388,7 @@ export async function executeTool(
       const already = valid.filter((n) => k.provided.has(n));
       for (const n of fresh) k.provided.add(n);
       if (valid.length > 0) k.store.remember(waId, valid);
-      logDecision(log, "knowledge_consulte", { waId, sections: valid.join(","), nouvelles: fresh.join(","), inconnues: unknown.join(","), tout: Boolean(parsed.data.tout) });
+      log.info(`knowledge_consulte sections=${valid.join(",")} nouvelles=${fresh.join(",")} inconnues=${unknown.join(",") || "aucune"} tout=${Boolean(parsed.data.tout)}`);
       if (valid.length === 0) return `Aucune section valide. Sections consultables : ${all.join(", ")}. Rappelle l'outil avec des numéros de cette liste, ou tout = true.`;
       const head = already.length > 0 ? `(Déjà dans ton contexte : section${already.length > 1 ? "s" : ""} ${already.join(", ")}.)\n\n` : "";
       const note = unknown.length > 0 ? `\n\n(Numéros ignorés, inexistants : ${unknown.join(", ")}.)` : "";

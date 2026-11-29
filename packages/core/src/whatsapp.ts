@@ -139,6 +139,8 @@ export interface WhatsAppClientOptions {
   minGapMs?: number;
   maxRetries?: number;
   fetchFn?: typeof fetch;
+  /** Numéro émetteur à utiliser pour ce client (celui sur lequel il a écrit) ; sinon le numéro configuré. */
+  resolvePhoneNumberId?: (waId: string) => string | undefined;
   /** Surveillance : appelé après CHAQUE envoi (réussi ou refusé). Ne doit jamais lever. */
   onSendResult?: (r: { ok: boolean; kind: string; status?: number; metaCode?: number | string; body?: string; network?: boolean }) => void;
 }
@@ -366,7 +368,7 @@ export class WhatsAppClient {
   }
 
   private async postWithRetry(waId: string, kind: string, payload: unknown): Promise<SendResult> {
-    const url = `${this.opts.apiBase}/${this.opts.phoneNumberId}/messages`;
+    const url = `${this.opts.apiBase}/${this.opts.resolvePhoneNumberId?.(waId) ?? this.opts.phoneNumberId}/messages`;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       let response: Response;
       try {

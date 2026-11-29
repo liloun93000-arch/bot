@@ -38,6 +38,8 @@ import { createHandler } from "./handler";
 import { DebounceQueue } from "./queue";
 import { buildServer } from "./server";
 
+/** Numéro sur lequel chaque client a écrit, quand ce n'est pas le numéro configuré (ex. ancien numéro de Jacob). */
+const replyNumbers = new Map<string, string>();
 let runTemplateCatchup: () => void = () => undefined;
 
 async function main(): Promise<void> {
@@ -120,12 +122,15 @@ async function main(): Promise<void> {
     },
     lastInboundTs: (waId) => core.messages.lastInboundTs(waId),
   });
+  core.sqlite.prepare(`CREATE TABLE IF NOT EXISTS reply_numbers (wa_id TEXT PRIMARY KEY, phone_number_id TEXT NOT NULL, ts INTEGER NOT NULL)`).run();
+  for (const r of core.sqlite.prepare(`SELECT wa_id, phone_number_id FROM reply_numbers`).all() as Array<{ wa_id: string; phone_number_id: string }>) replyNumbers.set(r.wa_id, r.phone_number_id);
   const wa = new WhatsAppClient(
     {
       apiBase: config.GRAPH_API_BASE,
       token: config.WHATSAPP_TOKEN,
       phoneNumberId: config.PHONE_NUMBER_ID,
       onSendResult: (r) => mon.onSendResult(r),
+      resolvePhoneNumberId: (waId) => replyNumbers.get(waId),
     },
     gate,
     log,
@@ -219,6 +224,18 @@ async function main(): Promise<void> {
     core,
     queue,
     log,
+    onInboundNumber: (waId, pid) => {
+      if (process.env.REPLY_FROM_RECEIVING_NUMBER === "0") return;
+      if (pid === config.PHONE_NUMBER_ID) {
+        if (replyNumbers.delete(waId)) core.sqlite.prepare(`DELETE FROM reply_numbers WHERE wa_id = ?`).run(waId);
+        return;
+      }
+      if (replyNumbers.get(waId) !== pid) {
+        replyNumbers.set(waId, pid);
+        core.sqlite.prepare(`INSERT OR REPLACE INTO reply_numbers (wa_id, phone_number_id, ts) VALUES (?, ?, ?)`).run(waId, pid, Date.now());
+        log.info(`reponse_depuis_numero_recepteur client=…${waId.slice(-4)} numero=${pid} (le client a écrit sur un autre numéro du compte)`);
+      }
+    },
     onStatus: (st) => {
       mon.onStatus(st);
       if (st.status === "failed" && (st.code === 131047 || st.code === 131042)) setTimeout(() => runTemplateCatchup(), 20_000);

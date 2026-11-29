@@ -21,6 +21,8 @@ export interface InboundQueue {
 }
 
 export interface ServerDeps {
+  /** Numéro WhatsApp (phone_number_id) sur lequel ce client vient d'écrire. */
+  onInboundNumber?: (waId: string, phoneNumberId: string) => void;
   config: ServerConfig;
   core: Core;
   queue: InboundQueue;
@@ -286,6 +288,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         );
 
         for (const message of value.messages) {
+          if (value.metadata?.phone_number_id) { try { deps.onInboundNumber?.(message.from, value.metadata.phone_number_id); } catch { /* jamais bloquant */ } }
           if (core.messages.hasWamid(message.id)) {
             logDecision(log, "duplicate_message_skipped", { wamid: message.id });
             continue;

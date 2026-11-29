@@ -24,6 +24,7 @@ export function pairingCode(token: string): string {
  * Appairage : Tonton envoie « /start <code> » au bot ; le bot retient SA conversation (une seule fois) et confirme.
  * Tant qu'aucune conversation n'est retenue, personne d'autre ne peut recevoir les alertes sans connaître le code.
  */
+let lastPairingSeen = "";
 export async function pairWithTelegram(
   core: Core,
   token: string,
@@ -37,6 +38,7 @@ export async function pairWithTelegram(
   const res = await fetchFn(`https://api.telegram.org/bot${token}/getUpdates?timeout=0&offset=${offset}`, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`getUpdates HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 120)}`);
   const body = (await res.json()) as { result?: Array<{ update_id: number; message?: { text?: string; chat?: { id?: number; type?: string } } }> };
+  lastPairingSeen = (body.result ?? []).map((u) => `${u.message?.chat?.type ?? "?"}:${(u.message?.text ?? "").slice(0, 6) === "/start" ? "start" : "autre"}`).join(",") || "aucun";
   const code = pairingCode(token);
   for (const u of body.result ?? []) {
     set("tg_offset", String(u.update_id + 1));
@@ -145,6 +147,7 @@ export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) 
       if (!cfg.tontonBotToken || cfg.tontonChatId) return;
       try {
         const r = await pairWithTelegram(core, cfg.tontonBotToken);
+        if (!r.paired && Date.now() % 600_000 < 30_000) log.info(`monitor_pairing_etat messages_vus=${lastPairingSeen || "aucun"} (attendu : /start ${pairingCode(cfg.tontonBotToken)})`);
         if (r.paired && monitor.getState("tg_paired_logged") !== "1") {
           monitor.setState("tg_paired_logged", "1");
           log.info("monitor_telegram_appaire");

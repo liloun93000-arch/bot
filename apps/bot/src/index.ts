@@ -1,5 +1,6 @@
 import { runAuditDump } from "./audit-dump";
 import { autoCreateLeads } from "./auto-leads";
+import { deregisterNumber } from "./deregister-number";
 import {
   createCore,
   refreshKimiBalance,
@@ -67,6 +68,13 @@ async function main(): Promise<void> {
     log,
   );
   mon.installProcessGuards();
+  // Désactivation ponctuelle d'un numéro du compte (sur demande du propriétaire) : DEREGISTER_PHONE_ID=<id>:<fin du numéro>.
+  if (process.env.DEREGISTER_PHONE_ID && process.env.WABA_ID) {
+    const [id = "", tail = ""] = process.env.DEREGISTER_PHONE_ID.split(":");
+    setTimeout(() => {
+      void deregisterNumber({ token: config.WHATSAPP_TOKEN, wabaId: process.env.WABA_ID!, mainPhoneNumberId: config.PHONE_NUMBER_ID, ...(process.env.GRAPH_API_BASE ? { apiBase: process.env.GRAPH_API_BASE } : {}) }, { id, tail }, log).catch((e) => log.warn(`deregister_echec ${String(e).slice(0, 200)}`));
+    }, 30_000);
+  }
   // Audit commercial ponctuel (lecture seule, anonymisé, sans Kimi) : seulement si AUDIT_DUMP=1.
   if (process.env.AUDIT_DUMP === "1") {
     setTimeout(() => {

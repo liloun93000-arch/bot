@@ -6,7 +6,7 @@ compatibility_date = "2026-01-01"
 crons = ["*/5 * * * *"]
 
 [vars]
-HEALTH_URL = "https://REMPLACER-PAR-LE-DOMAINE-RAILWAY/health"
+HEALTH_URL = "https://arbi-jacob-2-production.up.railway.app/health"
 
 [[kv_namespaces]]
 binding = "STATE"

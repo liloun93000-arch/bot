@@ -153,3 +153,15 @@ describe("Appairage du bot Telegram de Tonton", () => {
     expect(r.paired).toBe(false);
   });
 });
+
+import { setupMonitoring } from "../src/monitoring";
+describe("coupure volontaire d'une génération", () => {
+  it("« Request was aborted » (redémarrage ou nouveau message) n'ouvre aucun incident", async () => {
+    const core = testCore();
+    const mon = setupMonitoring(core, { tontonBotToken: "", tontonChatId: "", apiKey: "", baseUrl: "" }, { info() {}, warn() {}, error() {} } as never);
+    mon.onBatchError(new Error("Request was aborted."), "336");
+    await new Promise((r) => setTimeout(r, 20));
+    expect((core.sqlite.prepare(`SELECT COUNT(*) AS n FROM incidents`).get() as { n: number }).n).toBe(0);
+    core.close();
+  });
+});

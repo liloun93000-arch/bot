@@ -127,6 +127,8 @@ export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) 
       // Les erreurs Kimi sont déjà classées par l'enveloppe du client ; ici on ne garde que le reste.
       if (typeof e?.status === "number" || /Anthropic|APIError|APIConnection/i.test(String(e?.name))) return;
       const text = String(e?.message ?? err);
+      // Coupure volontaire (redémarrage du serveur, ou nouveau message client pendant la rédaction) : pas un incident.
+      if (isAbort(err) || /request was aborted|aborted/i.test(text)) return;
       const base = /SQLITE|database|sqlite/i.test(text)
         ? generic("base_de_donnees", "SQLITE", `erreur de base de données (${text.slice(0, 120)}).`, "critique")
         : generic("processus", "exception", `erreur interne : ${text.slice(0, 140)}`);

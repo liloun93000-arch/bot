@@ -73,12 +73,13 @@ describe("relance automatique après 12 h", () => {
     expect((await tick(core, w, T0 + 12.5 * H)).sent).toBe(1);
     expect(w.calls).toHaveLength(1);
     expect(w.calls[0]?.text).toContain("Karim");
-    // Ticks suivants (même 3 jours plus tard) : aucune seconde relance.
+    // Pas de doublon avant ~48 h après la 1re ; une 2e relance (nouvelle situation) ne part que si son texte est différent :
+    // ici le faux modèle répète le même texte, elle est donc refusée et rien n'est envoyé.
     await tick(core, w, T0 + 13 * H);
     await tick(core, w, T0 + 36 * H);
     await tick(core, w, T0 + 80 * H);
     expect(w.calls).toHaveLength(1);
-    const [r] = listRelances(core);
+    const r = listRelances(core).find((x) => x.statut === "envoyee");
     expect(r).toMatchObject({ statut: "envoyee", canal: "libre", wamid: "wamid.T1" });
     // Le message est dans la conversation avec son identifiant WhatsApp (coches).
     expect(core.messages.history(WA, 5).at(-1)?.contenu).toContain("Karim");

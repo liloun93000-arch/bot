@@ -1,4 +1,5 @@
 import { runAuditDump } from "./audit-dump";
+import { autoCreateLeads } from "./auto-leads";
 import {
   createCore,
   refreshKimiBalance,
@@ -360,6 +361,11 @@ async function main(): Promise<void> {
   setTimeout(() => runTemplateCatchup(), 150_000);
   const tplTimer = setInterval(() => runTemplateCatchup(), 3 * 60 * 1000);
   tplTimer.unref?.();
+  // Fiches commerciales : une fiche dès qu'une prestation est identifiée et un prix annoncé (statuts posés ensuite par le moteur existant).
+  const leadsTick = () => { try { const n = autoCreateLeads(core); if (n > 0) log.info(`auto_leads_crees n=${n}`); } catch (e) { log.warn(`auto_leads_echec ${String(e).slice(0, 150)}`); } };
+  setTimeout(leadsTick, 100_000);
+  const leadsTimer = setInterval(leadsTick, 10 * 60 * 1000);
+  leadsTimer.unref?.();
   const relanceTimer = setInterval(() => {
     void relanceTick({ core, wa, llm, model: config.ANTHROPIC_MODEL, log });
   }, 5 * 60 * 1000);

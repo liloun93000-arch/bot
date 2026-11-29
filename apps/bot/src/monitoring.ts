@@ -1,7 +1,7 @@
 /** Branchement du responsable informatique sur le bot : aucune dépendance à Kimi pour alerter. */
 import { createHash } from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
-import { classifyLlmError, classifyMetaError, createMonitor, createTelegramNotifier, fetchKimiBalance, generic, lastKimiSnap, saveKimiSnap, type Core, type Logger } from "@arbi/core";
+import { evaluateCredit, classifyLlmError, classifyMetaError, createMonitor, createTelegramNotifier, fetchKimiBalance, generic, lastKimiSnap, saveKimiSnap, type Core, type Logger } from "@arbi/core";
 
 export interface MonitoringConfig {
   tontonBotToken: string;
@@ -162,7 +162,10 @@ export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) 
           const before = lastKimiSnap(core);
           const snap = await fetchKimiBalance(cfg.apiKey, cfg.baseUrl);
           saveKimiSnap(core, snap);
+          if (Number(monitor.getState("balance_fail") ?? "0") >= 3) await monitor.resolve("solde_kimi", () => 0, "le solde Kimi est de nouveau lisible");
           monitor.setState("balance_fail", "0");
+          // Alertes préventives 10 / 5 USD (sans appel au modèle).
+          if (notifier) await evaluateCredit(core, { get: (k) => monitor.getState(k), set: (k, v) => monitor.setState(k, v) }, snap, before, (t) => notifier.send(t));
           if (snap.available <= 0) {
             await monitor.fail({ ...classifyLlmError({ status: 402, message: "insufficient balance" }), cause: "solde Kimi à zéro (relevé direct du compte)." });
           } else if (before && before.available <= 0 && snap.available > 0) {

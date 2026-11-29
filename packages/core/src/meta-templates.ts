@@ -15,6 +15,10 @@ export interface MetaTemplate {
   status: string;
   language: string;
   category?: string;
+  /** Variables {{n}} du corps et boutons (lecture seule, pour vérifier la compatibilité d'un envoi). */
+  bodyVars?: number;
+  buttons?: string[];
+  body?: string;
 }
 
 const base = (e: MetaEnv): string => e.apiBase ?? "https://graph.facebook.com/v21.0";
@@ -79,11 +83,18 @@ async function wabaViaMe(e: MetaEnv): Promise<string | null> {
 
 export async function listMetaTemplates(e: MetaEnv, wabaId: string): Promise<{ ok: boolean; templates: MetaTemplate[]; error?: string }> {
   try {
-    const r = await getJson(e, `/${wabaId}/message_templates?fields=name,status,language,category&limit=200`);
+    const r = await getJson(e, `/${wabaId}/message_templates?fields=name,status,language,category,components&limit=200`);
     if (!r.ok) return { ok: false, templates: [], error: `Erreur API Meta (${r.status}) : ${JSON.stringify(r.json?.error?.message ?? r.json).slice(0, 300)}` };
-    const templates = ((r.json?.data ?? []) as Array<Record<string, string>>).map((t) => ({
-      name: t.name ?? "", status: t.status ?? "", language: t.language ?? "", category: t.category,
-    }));
+    const templates = ((r.json?.data ?? []) as Array<Record<string, unknown>>).map((t) => {
+      const comps = (Array.isArray(t.components) ? t.components : []) as Array<{ type?: string; text?: string; buttons?: Array<{ type?: string }> }>;
+      const body = comps.find((c) => c.type === "BODY")?.text ?? "";
+      const vars = [...body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+      const buttons = comps.filter((c) => c.type === "BUTTONS").flatMap((c) => (c.buttons ?? []).map((b) => String(b.type ?? "?")));
+      return {
+        name: String(t.name ?? ""), status: String(t.status ?? ""), language: String(t.language ?? ""), category: t.category as string | undefined,
+        bodyVars: vars.length ? Math.max(...vars) : 0, buttons, body,
+      };
+    });
     return { ok: true, templates };
   } catch (err) {
     return { ok: false, templates: [], error: err instanceof Error ? err.message : String(err) };

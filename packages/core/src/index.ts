@@ -3,6 +3,7 @@ export * from "./alerts-audit";
 export * from "./categories";
 export * from "./billing";
 export * from "./kimi-balance";
+export * from "./credit-alerts";
 export * from "./db";
 export * from "./delivery";
 export * from "./director";

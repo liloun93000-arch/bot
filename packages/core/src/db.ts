@@ -126,7 +126,7 @@ export const SETTINGS_DEFAULTS = {
   dashboard_url: "",
   niveau4_message: NIVEAU4_MESSAGE,
   objections: OBJECTIONS_SEED,
-  alert_template_name: "alerte_admin",
+  alert_template_name: "gl_alerte_admin",
   /** Langue Meta du template d'alerte (ex. "fr") — utilisée par `sendTemplate`. */
   alert_template_lang: "fr",
   alert_email_to: "",

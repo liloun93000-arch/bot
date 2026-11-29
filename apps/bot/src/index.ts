@@ -69,6 +69,18 @@ async function main(): Promise<void> {
       log.info(
         `meta_templates_check action=${out.action} waba=${out.wabaId ?? "?"} detail=${String(out.detail ?? "").slice(0, 900)} templates=[${out.templates.map((t) => `${t.name}|${t.language}|${t.status}|${t.category ?? ""}`).join(", ")}]`,
       );
+      // Modèle d'alerte administrateur : vérifie que le nom réglé existe réellement chez Meta (lecture seule, aucun envoi).
+      const aName = String(core.settings.get("alert_template_name") ?? "");
+      const aLang = String(core.settings.get("alert_template_lang") ?? "fr");
+      const okTpl = (n: string) => out.templates.find((t) => t.name === n && t.status === "APPROVED" && t.language.startsWith(aLang.slice(0, 2)));
+      const cur = okTpl(aName);
+      const cand = okTpl("gl_alerte_admin");
+      const desc = (t?: { bodyVars?: number; buttons?: string[]; language?: string; status?: string }) => (t ? `${t.language}|${t.status}|variables=${t.bodyVars}|boutons=${(t.buttons ?? []).join("+") || "aucun"}` : "introuvable");
+      log.info(`alert_template_check reglage=${aName}(${aLang}) chez_meta=${desc(cur)} gl_alerte_admin=${desc(cand)}`);
+      if (!cur && cand && cand.bodyVars === 6 && (cand.buttons ?? []).includes("URL")) {
+        core.settings.set("alert_template_name", "gl_alerte_admin");
+        log.info(`alert_template_corrige ${aName} -> gl_alerte_admin (6 variables + bouton URL, approuvé)`);
+      }
       const usable = out.action === "deja_approuve" || out.action === "en_attente" || out.action === "soumis";
       if (usable && !String(core.settings.get("relance_template_name") ?? "").trim()) {
         core.settings.set("relance_template_name", RELANCE_TEMPLATE_NAME);

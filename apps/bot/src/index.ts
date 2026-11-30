@@ -68,6 +68,19 @@ async function main(): Promise<void> {
     log,
   );
   mon.installProcessGuards();
+  // Comptage ponctuel des messages d'une journée : DAILY_STATS=<début ISO UTC>/<fin ISO UTC>.
+  if (process.env.DAILY_STATS) {
+    const [a = "", b = ""] = process.env.DAILY_STATS.split("/");
+    setTimeout(() => {
+      try {
+        const t0 = Date.parse(a), t1 = Date.parse(b);
+        if (!Number.isFinite(t0) || !Number.isFinite(t1)) return;
+        const rows = core.sqlite.prepare(`SELECT role, CASE WHEN contenu LIKE '[%' THEN 'auto' ELSE 'texte' END AS k, COUNT(*) AS n, COUNT(DISTINCT wa_id) AS c FROM messages WHERE ts >= ? AND ts < ? GROUP BY role, k`).all(t0, t1) as Array<{ role: string; k: string; n: number; c: number }>;
+        const del = core.sqlite.prepare(`SELECT d.status AS st, COUNT(*) AS n FROM messages m JOIN message_delivery d ON d.wamid = m.wamid WHERE m.ts >= ? AND m.ts < ? AND m.role = 'assistant' GROUP BY d.status`).all(t0, t1) as Array<{ st: string; n: number }>;
+        log.info(`stats_jour ${rows.map((r) => `${r.role}/${r.k}=${r.n} msgs (${r.c} clients)`).join(" ; ")} | livraison_bot ${del.map((r) => `${r.st}=${r.n}`).join(" ")}`);
+      } catch (e) { log.warn(`stats_jour_echec ${String(e).slice(0, 200)}`); }
+    }, 20_000);
+  }
   // Désactivation ponctuelle d'un numéro du compte (sur demande du propriétaire) : DEREGISTER_PHONE_ID=<id>:<fin du numéro>.
   if (process.env.DEREGISTER_PHONE_ID && process.env.WABA_ID) {
     const [id = "", tail = ""] = process.env.DEREGISTER_PHONE_ID.split(":");

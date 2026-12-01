@@ -38,6 +38,9 @@ import { loadConfig } from "./config";
 import { createHandler } from "./handler";
 import { DebounceQueue } from "./queue";
 import { buildServer } from "./server";
+import { createSophia } from "./sophia";
+import { readFileSync } from "node:fs";
+import { join as joinPath } from "node:path";
 
 /** Numéro sur lequel chaque client a écrit, quand ce n'est pas le numéro configuré (ex. ancien numéro de Jacob). */
 const replyNumbers = new Map<string, string>();
@@ -240,6 +243,11 @@ async function main(): Promise<void> {
     (waId) => agent.interrupt(waId),
   );
 
+  const sophia = process.env.SOPHIA_TG_BOT_TOKEN
+    ? createSophia({ core, log, token: process.env.SOPHIA_TG_BOT_TOKEN, llm, model: config.ANTHROPIC_MODEL, auto: process.env.SOPHIA_AUTO === "1" })
+    : null;
+  sophia?.start();
+
   const app = buildServer({
     config: { VERIFY_TOKEN: config.VERIFY_TOKEN, APP_SECRET: config.APP_SECRET },
     core,
@@ -256,6 +264,13 @@ async function main(): Promise<void> {
         core.sqlite.prepare(`INSERT OR REPLACE INTO reply_numbers (wa_id, phone_number_id, ts) VALUES (?, ?, ?)`).run(waId, pid, Date.now());
         log.info(`reponse_depuis_numero_recepteur client=…${waId.slice(-4)} numero=${pid} (le client a écrit sur un autre numéro du compte)`);
       }
+    },
+    onMediaProcessed: (info) => {
+      if (!sophia || info.type !== "image" || !info.file) return;
+      try {
+        const data = readFileSync(joinPath(config.MEDIA_DIR, info.file));
+        void sophia.onClientImage(info.waId, info.text, { data, mime: info.mime || "image/jpeg" }).catch((e) => log.warn(`sophia_client_echec ${String(e).slice(0, 160)}`));
+      } catch { /* fichier illisible : rien à rapprocher */ }
     },
     onStatus: (st) => {
       mon.onStatus(st);

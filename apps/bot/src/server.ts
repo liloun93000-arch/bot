@@ -23,6 +23,8 @@ export interface InboundQueue {
 export interface ServerDeps {
   /** Numéro WhatsApp (phone_number_id) sur lequel ce client vient d'écrire. */
   onInboundNumber?: (waId: string, phoneNumberId: string) => void;
+  /** Média entrant traité (photo archivée + description) : sert à repérer les preuves de paiement. */
+  onMediaProcessed?: (info: { waId: string; type: string; text: string; file: string; mime: string }) => void;
   config: ServerConfig;
   core: Core;
   queue: InboundQueue;
@@ -326,6 +328,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
                 file: processed.mediaFile,
                 mime: processed.mediaMime,
               });
+              try { deps.onMediaProcessed?.({ waId, type: media.type, text: processed.text, file: processed.mediaFile, mime: processed.mediaMime }); } catch { /* jamais bloquant */ }
               queue.push(waId, {
                 text: processed.text,
                 profileName,

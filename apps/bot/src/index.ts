@@ -246,7 +246,7 @@ async function main(): Promise<void> {
   const sophia = process.env.SOPHIA_TG_BOT_TOKEN
     ? createSophia({ core, log, token: process.env.SOPHIA_TG_BOT_TOKEN, llm, model: config.ANTHROPIC_MODEL, auto: process.env.SOPHIA_AUTO === "1" })
     : null;
-  sophia?.start();
+  void sophia?.diagnose().then((ok) => { if (ok) sophia.start(); else log.warn("sophia_non_demarree (jeton ou accès Telegram invalide)"); });
 
   const app = buildServer({
     config: { VERIFY_TOKEN: config.VERIFY_TOKEN, APP_SECRET: config.APP_SECRET },

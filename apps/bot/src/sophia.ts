@@ -132,6 +132,7 @@ export function formatReport(read: PaymentRead, cands: Candidate[], opts: { waId
   if (!read.lisible) lines.push("Je n'arrive pas à lire le montant avec certitude : je ne propose rien. Envoyez une capture plus nette.");
   else if (cands.length === 0) lines.push(opts.waId ? "Aucune fiche commerciale ouverte pour ce client." : `Aucune conversation n'a annoncé ${read.montant} €. Je ne rapproche rien sans correspondance.`);
   else {
+    if (opts.announced?.length && read.montant !== null && opts.announced.every((a) => a - read.montant! > 0.51)) lines.push(`ℹ️ Montant inférieur à tous les prix annoncés (${opts.announced.join(" / ")} €) : acompte ou paiement partiel ?`, "");
     for (const c of cands) lines.push(`• ${c.nom || masked(c.waId)} (${masked(c.waId)}) — ${c.offre}${amountMatches(read.montant, announcedAmounts0(c, opts.announced)) ? " — montant annoncé identique ✅" : " — ⚠️ montant différent de ceux annoncés"}`);
     lines.push("");
     lines.push(opts.auto ? "Marqué « gagné » automatiquement (SOPHIA_AUTO)." : "Je ne valide jamais seule : vérifiez que l'argent est bien arrivé, puis validez.");
@@ -155,6 +156,7 @@ export function createSophia(deps: SophiaDeps) {
   const { core, log, token } = deps;
   const f = deps.fetchFn ?? fetch;
   const api = (m: string): string => `https://api.telegram.org/bot${token}/${m}`;
+  core.sqlite.prepare(`CREATE TABLE IF NOT EXISTS monitor_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`).run();
   const get = (k: string): string | null => (core.sqlite.prepare(`SELECT value FROM monitor_state WHERE key = ?`).get(k) as { value: string } | undefined)?.value ?? null;
   const set = (k: string, v: string): void => void core.sqlite.prepare(`INSERT OR REPLACE INTO monitor_state (key, value) VALUES (?, ?)`).run(k, v);
   core.sqlite.prepare(`CREATE TABLE IF NOT EXISTS sophia_preuves (
@@ -162,6 +164,15 @@ export function createSophia(deps: SophiaDeps) {
     montant REAL, devise TEXT NOT NULL DEFAULT '', lecture TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '',
     statut TEXT NOT NULL DEFAULT 'en_attente', decide_ts INTEGER)`).run();
   const chat = (): string => get("sophia_chat") ?? "";
+  /** Plafond de lectures par jour (protège le crédit Kimi) : SOPHIA_MAX_LECTURES_JOUR, 30 par défaut. */
+  const maxReads = Number(process.env.SOPHIA_MAX_LECTURES_JOUR ?? "30") || 30;
+  function takeRead(): boolean {
+    const key = `sophia_lectures_${new Date().toISOString().slice(0, 10)}`;
+    const n = Number(get(key) ?? "0");
+    if (n >= maxReads) return false;
+    set(key, String(n + 1));
+    return true;
+  }
 
   async function send(text: string, keyboard?: Array<Array<{ text: string; callback_data: string }>>): Promise<boolean> {
     const id = chat();
@@ -177,20 +188,23 @@ export function createSophia(deps: SophiaDeps) {
   /** Rapproche une lecture, enregistre la preuve et prévient l'humain. */
   async function report(read: PaymentRead, source: string, waId?: string): Promise<void> {
     const cands = read.lisible && read.preuve ? findCandidates(core, read.montant, waId) : [];
+    const dup = read.lisible && read.reference
+      ? (core.sqlite.prepare(`SELECT id, statut FROM sophia_preuves WHERE montant = ? AND lecture LIKE ? AND statut IN ('en_attente','valide','valide_auto') ORDER BY id DESC LIMIT 1`).get(read.montant, `%"reference":${JSON.stringify(read.reference)}%`) as { id: number; statut: string } | undefined)
+      : undefined;
     const announced = waId ? announcedAmounts(core, waId) : read.montant !== null ? [read.montant] : [];
     const id = Number((core.sqlite.prepare(`INSERT INTO sophia_preuves (ts, wa_id, lead_id, montant, devise, lecture, source) VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run(Date.now(), waId ?? cands[0]?.waId ?? "", cands[0]?.leadId ?? null, read.montant, read.devise, JSON.stringify(read), source) as { lastInsertRowid: number | bigint }).lastInsertRowid);
-    const exact = cands.length === 1 && read.statut !== "echec" && (!read.devise || read.devise === "EUR") && (waId ? amountMatches(read.montant, announced) : true);
+    const exact = !dup && cands.length === 1 && read.statut !== "echec" && (!read.devise || read.devise === "EUR") && (waId ? amountMatches(read.montant, announced) : true);
     if (deps.auto && exact && cands[0]) {
       const ok = confirmLeadWon(core, cands[0].leadId, "sophia", `Capture lue : ${read.montant} ${read.devise} ${read.reference}`.trim());
       core.sqlite.prepare(`UPDATE sophia_preuves SET statut = ?, decide_ts = ? WHERE id = ?`).run(ok ? "valide_auto" : "refuse", Date.now(), id);
       await send(formatReport(read, cands, { ...(waId ? { waId } : {}), announced, auto: ok }));
       return;
     }
-    const kb = cands.length
+    const kb = cands.length && !dup
       ? [...cands.map((c) => [{ text: `✅ Reçu — gagné : ${c.nom || masked(c.waId)}`.slice(0, 60), callback_data: `ok:${id}:${c.leadId}` }]), [{ text: "❌ Pas reçu / ignorer", callback_data: `no:${id}` }]]
       : [[{ text: "Ignorer", callback_data: `no:${id}` }]];
-    await send(formatReport(read, cands, { ...(waId ? { waId } : {}), announced }), kb);
+    await send((dup ? `⚠️ Cette référence a déjà été vue (preuve n°${dup.id}, ${dup.statut}) : je ne propose pas de nouvelle validation.\n\n` : "") + formatReport(read, cands, { ...(waId ? { waId } : {}), announced }), kb);
     log.info(`sophia_preuve id=${id} source=${source} montant=${read.montant ?? "?"} candidats=${cands.length}`);
   }
 
@@ -237,8 +251,15 @@ export function createSophia(deps: SophiaDeps) {
     }
     if (String(chatId) !== chat()) return;
     const fileId = m.photo?.at(-1)?.file_id ?? (m.document?.mime_type?.startsWith("image/") ? m.document.file_id : undefined);
-    if (!fileId) { if (text) await send("Envoyez-moi une capture de paiement (photo). Légende facultative : le numéro du client."); return; }
+    if (/^\/preuves\b/i.test(text)) {
+      const rows = core.sqlite.prepare(`SELECT id, montant, devise, statut, wa_id FROM sophia_preuves ORDER BY id DESC LIMIT 10`).all() as Array<{ id: number; montant: number | null; devise: string; statut: string; wa_id: string }>;
+      await send(rows.length ? "🧾 Dernières preuves :\n" + rows.map((r) => `n°${r.id} — ${r.montant ?? "?"} ${r.devise} — ${r.statut}${r.wa_id ? " — " + masked(r.wa_id) : ""}`).join("\n") : "Aucune preuve enregistrée.");
+      return;
+    }
+    if (/^\/(aide|help|start)\b/i.test(text)) { await send("Envoyez-moi une capture de paiement (photo ; légende facultative : le numéro du client). Je lis le montant, je le rapproche des prix annoncés et vous validez d'un bouton.\n/preuves : les 10 dernières preuves."); return; }
+    if (!fileId) { if (text) await send("Envoyez-moi une capture de paiement (photo). Légende facultative : le numéro du client. /aide pour le détail."); return; }
     const img = await download(fileId);
+    if (img && !takeRead()) { await send(`Limite de ${maxReads} lectures par jour atteinte (protection du crédit Kimi). Réessayez demain ou relevez SOPHIA_MAX_LECTURES_JOUR.`); return; }
     const read = img ? await readPaymentProof(deps.llm, deps.model, img, log) : null;
     if (!read) { await send("Je n'ai pas pu lire cette image. Réessayez avec une capture plus nette."); return; }
     if (!read.preuve) { await send("Cette image ne ressemble pas à une preuve de paiement."); return; }
@@ -259,8 +280,7 @@ export function createSophia(deps: SophiaDeps) {
           offset = u.update_id + 1;
           set("sophia_offset", String(offset));
           try {
-            if (u.callback_query) await handleCallback(u.callback_query);
-            else if (u.message) await handleMessage(u.message);
+            await api2.processUpdate(u);
           } catch (e) { log.warn(`sophia_message_echec ${String(e).slice(0, 200)}`); }
         }
       } catch (e) {
@@ -270,15 +290,35 @@ export function createSophia(deps: SophiaDeps) {
     }
   }
 
-  return {
+  const api2 = {
+    /** Vérifie le jeton et l'accès à Telegram, sans rien écouter ni envoyer. */
+    async diagnose(): Promise<boolean> {
+      try {
+        const r = await f(api("getMe"), { signal: AbortSignal.timeout(10_000) });
+        const j = (await r.json().catch(() => ({}))) as { ok?: boolean; result?: { username?: string }; description?: string };
+        log.info(`sophia_diagnostic http=${r.status} ok=${String(j.ok)} bot=${j.result?.username ?? "?"} ${j.description ?? ""}`.trim());
+        return j.ok === true;
+      } catch (e) {
+        const c = (e as { cause?: { code?: string; message?: string } }).cause;
+        log.warn(`sophia_diagnostic_echec ${String(e).slice(0, 80)} cause=${c?.code ?? c?.message ?? "?"}`);
+        return false;
+      }
+    },
+    /** Traite une mise à jour Telegram (utilisé par la boucle et par les tests). */
+    async processUpdate(u: Update): Promise<void> {
+      if (u.callback_query) await handleCallback(u.callback_query);
+      else if (u.message) await handleMessage(u.message);
+    },
     start(): void { void loop(); log.info(`sophia_demarree appairee=${chat() ? "oui" : "non (/start " + pairingCode(token) + ")"} auto=${deps.auto ? "oui" : "non"}`); },
     stop(): void { stopped = true; },
     report,
     /** Capture reçue d'un client sur WhatsApp : lue seulement si la description vision évoque un paiement. */
     async onClientImage(waId: string, description: string, image: { data: Buffer; mime: string }): Promise<void> {
       if (!chat() || !LOOKS_LIKE_PAYMENT.test(description)) return;
+      if (!takeRead()) { log.warn("sophia_limite_jour_atteinte"); return; }
       const read = await readPaymentProof(deps.llm, deps.model, image, log);
       if (read?.preuve) await report(read, "whatsapp", waId);
     },
   };
+  return api2;
 }

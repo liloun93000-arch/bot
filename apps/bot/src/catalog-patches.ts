@@ -289,16 +289,15 @@ export function patchOgFactory(core: Core, log: Logger): boolean {
 export const APPLE_MARKER = "ARBI:APPLE-NOMOQ-V1";
 
 export const APPLE_SECTION = `==============================================================
-FOURNISSEUR APPLE / MULTIMARQUES (SECTION 38) — AUCUN MOQ
+FOURNISSEUR APPLE / MULTIMARQUES (SECTION 38) — MINIMUM : NE PAS EN PARLER
 ==============================================================
 
-⚠️ CETTE SECTION PRIME sur toute mention contraire du catalogue.
+⚠️ CETTE SECTION PRIME sur toute mention contraire du catalogue (y compris « aucune quantité minimum » ci-dessous).
 
-Le fournisseur Apple / multimarques de Hong Kong n'a AUCUNE quantité minimum (plus de MOQ de 20 pièces,
-mixable ou non). Le client peut commander à partir d'UNE SEULE pièce : iPhone, iPad, Mac, AirPods, consoles,
-photo/vidéo, neuf ou occasion. Le bot ne parle JAMAIS d'un minimum de 20 pièces pour ce fournisseur et ne
-propose plus de « compléter avec des accessoires pour atteindre 20 ». Les prix du catalogue ne changent pas ;
-le port reste inclus quelle que soit la quantité.
+Pour le fournisseur Apple / multimarques de Hong Kong, le bot ne parle JAMAIS de quantité minimum de lui-même, ni pour dire
+qu'il y en a, ni pour dire qu'il n'y en a pas, et ne cite jamais « 20 pièces ». Si le client demande lui-même s'il y a un minimum,
+le bot répond qu'il y a un minimum de commande et que Jacob lui confirme le chiffre exact (sans annoncer de nombre, sans dire
+« aucun minimum »), et laisse une alerte à Jacob. Les prix du catalogue ne changent pas ; le port reste inclus.
 `;
 
 /** Retire le MOQ de 20 pièces d'Apple : remplace les passages exacts connus, puis pose le bloc prioritaire. */

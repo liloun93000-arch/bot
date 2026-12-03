@@ -108,6 +108,12 @@ export function auditCasquettes(core: Core, log: Logger): void {
   }
   const cat = core.catalogue.current().contenu;
   const casq = core.knowledge.entries.active().filter((e) => /casquette/i.test(JSON.stringify(e)));
+  const MOQ_RE = /(minimum de 20|20 pi[eè]ces|MOQ de 20|20 pièces mixables)/i;
+  const moqCat = cat.split("\n").map((l, i) => ({ l, i })).filter((x) => MOQ_RE.test(x.l));
+  const moqEntries = core.knowledge.entries.active().filter((e) => MOQ_RE.test(JSON.stringify(e)));
+  log.info(
+    `audit_moq blocApple=${cat.includes("ARBI:APPLE-NOMOQ-V1")} lignesCatalogue=${moqCat.length}${moqCat.length ? ` [${moqCat.slice(0, 6).map((x) => `L${x.i + 1}: ${x.l.trim().slice(0, 110)}`).join(" | ")}]` : ""} entreesConnaissances=${moqEntries.length}${moqEntries.length ? ` [${moqEntries.slice(0, 6).map((e) => `#${e.id} ${String(e.sujet).slice(0, 40)}: ${String(e.reponse).slice(0, 110)}`).join(" | ")}]` : ""}`,
+  );
   log.info(
     {
       catalogue18: /environ 18 € la casquette/.test(cat),

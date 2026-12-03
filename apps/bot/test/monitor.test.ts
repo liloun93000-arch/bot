@@ -165,3 +165,15 @@ describe("coupure volontaire d'une génération", () => {
     core.close();
   });
 });
+
+describe("coupure volontaire côté appel Kimi", () => {
+  it("l'erreur « Request was aborted. » levée par le SDK (nom « Error ») n'ouvre aucun incident", async () => {
+    const core = testCore();
+    const mon = setupMonitoring(core, { tontonBotToken: "", tontonChatId: "", apiKey: "", baseUrl: "" }, { info() {}, warn() {}, error() {} } as never);
+    const client = mon.wrapLlm({ messages: { create: async () => { throw new Error("Request was aborted."); } } } as never) as never as { messages: { create: (p: unknown) => Promise<unknown> } };
+    await expect(client.messages.create({})).rejects.toThrow("aborted");
+    await new Promise((r) => setTimeout(r, 20));
+    expect((core.sqlite.prepare(`SELECT COUNT(*) AS n FROM incidents`).get() as { n: number }).n).toBe(0);
+    core.close();
+  });
+});

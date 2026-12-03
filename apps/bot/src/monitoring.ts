@@ -12,7 +12,8 @@ export interface MonitoringConfig {
 
 const isAbort = (e: unknown): boolean => {
   const n = (e as { name?: string })?.name ?? "";
-  return n === "AbortError" || n === "APIUserAbortError";
+  // Le SDK Anthropic lève APIUserAbortError dont le nom reste « Error » : on reconnaît aussi son message.
+  return n === "AbortError" || n === "APIUserAbortError" || /^request was aborted\.?$/i.test(String((e as { message?: string })?.message ?? "").trim());
 };
 
 /** Code d'appairage (dérivé du jeton, jamais affiché dans une alerte) : « /start aj-xxxxxx ». */

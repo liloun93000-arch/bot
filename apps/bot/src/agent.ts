@@ -143,7 +143,9 @@ export class SalesAgent {
   }
 
   constructor(private readonly deps: AgentDeps) {
-    this.maxTokens = deps.maxTokens ?? 1024;
+    // 3 000 et non 1 024 : une réponse (réflexion comprise) qui dépassait 1 024 était jetée puis refaite en entier,
+    // soit un second appel facturé avec tout le script. Seuls les jetons réellement produits sont facturés.
+    this.maxTokens = deps.maxTokens ?? 3000;
     this.maxIterations = deps.maxIterations ?? 6;
     this.refreshKnowledge();
   }

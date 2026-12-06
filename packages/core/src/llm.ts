@@ -69,7 +69,14 @@ export function withUsageMetering(
     params: Anthropic.Messages.MessageCreateParams,
     options?: unknown,
   ) => {
-    const response = await original(params as never, options as never);
+    // Économie (décision de Jacob, 06/12) : sans réglage explicite, Kimi réfléchit au maximum et facture
+    // ces milliers de jetons de réflexion sur des tâches simples (résumés, mémoire, apprentissage), jusqu'à
+    // couper la réponse (max_tokens) et refaire l'appel. Effort bas par défaut ; un appel qui fixe déjà
+    // son effort le garde.
+    const withEffort = (params as { output_config?: unknown }).output_config
+      ? params
+      : ({ ...params, output_config: { effort: process.env.LLM_SIDE_EFFORT || "low" } } as typeof params);
+    const response = await original(withEffort as never, options as never);
     try {
       const usage = ((response as { usage?: RawUsage }).usage ?? {}) as RawUsage;
       const inputEquivalent =

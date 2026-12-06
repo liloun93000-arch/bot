@@ -12,8 +12,8 @@ export const CHINA_ACCESS_CATALOGUES = [
   { cle: "catalogue_vehicules", fichier: "CA_VEHICULES_V92.pdf", nom: "Catalogue Véhicules électriques — China Access", description: "31 véhicules électriques, deux prix par modèle (section 39). À envoyer si le client choisit le PDF." },
   { cle: "catalogue_drones", fichier: "CA_DRONES_V92.pdf", nom: "Catalogue Drones DJI — China Access", description: "Les références DJI par gamme (section 47). À envoyer si le client choisit le PDF." },
   { cle: "catalogue_volants", fichier: "CA_VOLANTS_V92.pdf", nom: "Catalogue Volants auto sport — China Access", description: "Les familles de volants par marque (section 46). À envoyer si le client choisit le PDF." },
-  { cle: "kit_affilie", fichier: "CA_KIT_AFFILIE_V92.pdf", nom: "Kit affilié — China Access", description: "Pour un nouvel affilié : fonctionnement du programme et offres (section 64)." },
-  { cle: "kit_vente", fichier: "CA_KIT_VENTE_V92.pdf", nom: "Kit de vente affilié — China Access", description: "Pour un affilié qui veut vendre : méthode TikTok, Snap et lives, messages types, objections (section 64)." },
+  { cle: "kit_affilie", fichier: "CA_KIT_AFFILIE_V93.pdf", nom: "Kit affilié — China Access", description: "Pour un nouvel affilié : fonctionnement du programme et offres (section 64)." },
+  { cle: "kit_vente", fichier: "CA_KIT_VENTE_V93.pdf", nom: "Kit de vente affilié — China Access", description: "Pour un affilié qui veut vendre : méthode TikTok, Snap et lives, messages types, objections (section 64)." },
 ] as const;
 
 const NEW_KEYS = new Set<string>(CHINA_ACCESS_CATALOGUES.map((c) => c.cle));
@@ -41,6 +41,14 @@ export async function installCatalogues(core: Core, seedDir: string, mediaDir: s
     const apple = CHINA_ACCESS_CATALOGUES.find((c) => c.cle === "catalogue_apple");
     const old = core.botFiles.byCle("catalogue_apple");
     if (apple && old && old.fichier !== apple.fichier) core.botFiles.remove(old.id);
+  }
+  // Kits affiliés V9.3, une seule fois : plus de « 20 pièces » pour Apple (Jacob confirme le minimum au cas par cas).
+  if (core.sends.claim("seed:kits_affilies:v9.3")) {
+    for (const cle of ["kit_affilie", "kit_vente"]) {
+      const neuf = CHINA_ACCESS_CATALOGUES.find((c) => c.cle === cle);
+      const old = core.botFiles.byCle(cle);
+      if (neuf && old && old.fichier !== neuf.fichier) core.botFiles.remove(old.id);
+    }
   }
   for (const c of CHINA_ACCESS_CATALOGUES) {
     if (core.botFiles.byCle(c.cle)) continue;

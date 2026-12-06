@@ -176,6 +176,24 @@ function recordHumanMessage(core: Core, waId: string, text: string, wamid?: stri
   const messageId = core.messages.insert(waId, "human", text, wamid ?? null);
   core.contacts.setModeHumain(waId, true);
   captureLearnedExample(core, waId, text, messageId);
+  closeRequestsAnsweredByJacob(core, waId, text);
+}
+
+/**
+ * Jacob vient d'écrire au client depuis sa conversation : ce qui attendait Jacob pour CE client est
+ * clos (alertes traitées, demandes résolues avec sa réponse), comme depuis l'onglet Jacob. Sans ça,
+ * l'alerte restait ouverte et bloquait les relances automatiques. Ne touche pas au mode humain.
+ */
+function closeRequestsAnsweredByJacob(core: Core, waId: string, reponse: string): void {
+  for (const a of core.alerts.open().filter((x) => x.waId === waId)) core.alerts.markTreated(a.id);
+  for (const e of core.knowledge.escalations.open().filter((x) => x.waId === waId)) {
+    if (reponse) core.knowledge.escalations.resolve(e.id, { reponseJacob: reponse, entryId: null });
+    else core.knowledge.escalations.cancel(e.id);
+  }
+  core.questions.markAnsweredFor(waId);
+  revalidatePath("/admin/jacob");
+  revalidatePath("/admin/conversations");
+  revalidatePath("/admin");
 }
 
 /**
@@ -381,7 +399,10 @@ export async function sendHumanMediaAction(waId: string, formData: FormData): Pr
 
   const { envoyes, echecs, horsFenetre } = await sendFilesToClient(waId, fichiers, legende);
 
-  if (envoyes.length > 0) core.contacts.setModeHumain(waId, true);
+  if (envoyes.length > 0) {
+    core.contacts.setModeHumain(waId, true);
+    closeRequestsAnsweredByJacob(core, waId, "");
+  }
   revalidatePath(`/admin/conversations/${waId}`);
 
   if (echecs.length === 0) {
@@ -674,8 +695,21 @@ function pendingQuestionsFor(core: Core, waId: string) {
 }
 
 function learnInBackground(waId: string, jacobText: string, pending: ReturnType<typeof pendingQuestionsFor>): void {
-  if (!jacobText.trim() || pending.length === 0) return;
+  if (!jacobText.trim()) return;
   const { core, wa, llm, model, log } = getRuntime();
+  // Aucune demande en attente : Jacob répond quand même à ce que le client vient d'écrire. On apprend
+  // aussi de cette réponse (l'IA ne garde que ce qui vaut pour d'autres clients, memoriser=false sinon).
+  if (pending.length === 0) {
+    const derniers = core.messages
+      .history(waId, 50)
+      .filter((m) => m.role === "user")
+      .slice(-3)
+      .map((m) => m.contenu.trim())
+      .filter(Boolean)
+      .join(" / ");
+    if (!derniers || !isRealQuestion(derniers) || !isRealQuestion(jacobText)) return;
+    pending = [{ question: derniers.slice(0, 600), categorie: "Autre" }];
+  }
   void (async () => {
     for (const p of pending) {
       try {

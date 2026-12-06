@@ -61,6 +61,7 @@ const SYSTEM =
   "et ne doit rien redire de ce qui a déjà été donné. Le silence n'est ni un refus ni une vente perdue : ne le suggère jamais. " +
   "But : savoir avec légèreté s'il est toujours intéressé, s'il y réfléchit encore, s'il lui manque une information, s'il veut continuer ou non — " +
   "en rebondissant sur le dernier point resté ouvert (par exemple notre question de qualification restée sans réponse). " +
+  "Si notre dernier message était l'envoi d'un document de présentation (PDF), demande-lui simplement ce qu'il en a pensé ou s'il a une question dessus. " +
   "Ton chaleureux, naturel, commercial sans pression, tutoiement, 1 à 3 phrases courtes, un emoji au maximum, et une seule question. " +
   "INTERDIT : prix ou chiffres, liens, remise, promesse, fausse urgence, culpabilisation, formule toute faite générique du type « je reviens vers toi suite à notre échange ». " +
   `Si la conversation ne permet pas une relance utile et précise, réponds uniquement ${NO_RELANCE}. ` +

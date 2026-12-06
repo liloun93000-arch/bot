@@ -171,12 +171,13 @@ describe("V9.1 — catalogues PDF installés automatiquement", () => {
     for (const f of ["APPLE_TECH", "VEHICULES", "DRONES", "VOLANTS", "KIT_AFFILIE", "KIT_VENTE"]) writeFileSync(join(seed, `CA_${f}_V92.pdf`), "%PDF-1.4");
     for (const f of ["APPLE_TECH", "KIT_AFFILIE", "KIT_VENTE"]) writeFileSync(join(seed, `CA_${f}_V93.pdf`), "%PDF-1.4");
     writeFileSync(join(seed, "CA_KIT_VENTE_V94.pdf"), "%PDF-1.4");
+    for (const f of ["FORMATION_CHINA_ACCESS", "TRAFIC_PRO", "VINTED_PRO", "SHOPPER_PRO", "FOURNISSEURS_AGENTS"]) writeFileSync(join(seed, `CA_INFO_${f}_V1.pdf`), "%PDF-1.4");
     core.botFiles.create({ cle: "catalogue_drones_arbi", nom: "Catalogue drones ARBI JACOB", description: "", fichier: "old.pdf", mime: "application/pdf", kind: "document", taille: 1 });
     core.botFiles.create({ cle: "plaquette", nom: "Plaquette", description: "", fichier: "p.pdf", mime: "application/pdf", kind: "document", taille: 1 });
     await installCatalogues(core, seed, media, silentLogger());
     await installCatalogues(core, seed, media, silentLogger());
     const actifs = core.botFiles.actifs().map((f) => f.cle).sort();
-    expect(actifs).toEqual(["catalogue_apple", "catalogue_drones", "catalogue_vehicules", "catalogue_volants", "kit_affilie", "kit_vente", "plaquette"]);
+    expect(actifs).toEqual(["catalogue_apple", "catalogue_drones", "catalogue_vehicules", "catalogue_volants", "info_formation_china_access", "info_fournisseurs_agents", "info_shopper_pro", "info_trafic_pro", "info_vinted_pro", "kit_affilie", "kit_vente", "plaquette"]);
     core.close();
   });
 

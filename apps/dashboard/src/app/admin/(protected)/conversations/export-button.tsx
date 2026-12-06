@@ -16,7 +16,7 @@ const STEPS: Array<[string, string]> = [
   ["medias", "Récupération des médias"], ["archive", "Création de l'archive"], ["termine", "Terminé"],
 ];
 
-export function ExportButton({ all, filtered, filtreActif }: { all: Row[]; filtered: Row[]; filtreActif: boolean }) {
+export function ExportButton({ all, filtered, filtreActif, single }: { all: Row[]; filtered: Row[]; filtreActif: boolean; single?: Row }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>(filtreActif ? "filtre" : "toutes");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -26,8 +26,8 @@ export function ExportButton({ all, filtered, filtreActif }: { all: Row[]; filte
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const ids = useMemo(
-    () => (mode === "toutes" ? all.map((r) => r.waId) : mode === "filtre" ? filtered.map((r) => r.waId) : [...picked]),
-    [mode, all, filtered, picked],
+    () => (single ? [single.waId] : mode === "toutes" ? all.map((r) => r.waId) : mode === "filtre" ? filtered.map((r) => r.waId) : [...picked]),
+    [mode, all, filtered, picked, single],
   );
   const visible = useMemo(() => {
     const n = search.trim().toLowerCase();
@@ -65,18 +65,18 @@ export function ExportButton({ all, filtered, filtreActif }: { all: Row[]; filte
 
   return (
     <>
-      <button type="button" className="btn btn-secondary" onClick={() => setOpen(true)}>⬇ Exporter</button>
+      <button type="button" className="btn btn-secondary" onClick={() => setOpen(true)}>{single ? "⬇ Exporter la conversation" : "⬇ Exporter"}</button>
       {open && createPortal(
         <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="Exporter les conversations">
           <div className="max-h-[92vh] w-full pb-[max(1rem,env(safe-area-inset-bottom))] max-w-lg overflow-y-auto rounded-t-2xl border border-white/10 bg-[#15151b] p-4 text-neutral-900 shadow-xl sm:rounded-2xl">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-lg font-bold">Exporter les conversations</h2>
+              <h2 className="text-lg font-bold">{single ? `Exporter la conversation — ${single.label}` : "Exporter les conversations"}</h2>
               <button type="button" className="rounded px-2 py-1 text-neutral-500" aria-label="Fermer" onClick={() => setOpen(false)}>✕</button>
             </div>
 
             {!job && (
               <div className="space-y-3">
-                {([
+                {!single && ([
                   ["toutes", `Toutes les conversations (${all.length})`],
                   ["filtre", `Conversations actuellement filtrées (${filtered.length})`],
                   ["choix", "Choisir manuellement"],
@@ -85,7 +85,7 @@ export function ExportButton({ all, filtered, filtreActif }: { all: Row[]; filte
                     <input type="radio" name="mode" checked={mode === m} onChange={() => setMode(m)} /> {label}
                   </label>
                 ))}
-                {mode === "choix" && (
+                {!single && mode === "choix" && (
                   <div className="rounded-lg border border-neutral-200 p-2">
                     <input className="input mb-2 w-full" placeholder="Rechercher…" value={search} onChange={(e) => setSearch(e.target.value)} />
                     <div className="mb-2 flex gap-3 text-xs">
@@ -103,7 +103,10 @@ export function ExportButton({ all, filtered, filtreActif }: { all: Row[]; filte
                     </div>
                   </div>
                 )}
-                <p className="text-sm font-semibold">{ids.length} conversation{ids.length > 1 ? "s" : ""} seront exportées.</p>
+                {single ? (
+                  <a className="btn btn-secondary block w-full text-center" href={`/api/export/conversations/texte?id=${single.waId}`}>⬇ Texte seul (.txt) — immédiat</a>
+                ) : null}
+                <p className="text-sm font-semibold">{single ? "Archive complète : conversation lisible, JSON et médias." : `${ids.length} conversation${ids.length > 1 ? "s" : ""} seront exportées.`}</p>
                 <p className="text-xs text-neutral-500">ZIP : version lisible, JSON exploitable par une IA, index et médias (photos, documents, vocaux). Aucune transcription n'est générée : seules celles déjà enregistrées sont incluses.</p>
                 {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
                 <button type="button" className="btn btn-primary w-full" disabled={ids.length === 0} onClick={start}>Lancer l'export</button>

@@ -4,6 +4,7 @@ import {
   serviceWindow,
 } from "@arbi/core";
 import Link from "next/link";
+import { ExportButton } from "../export-button";
 import { notFound } from "next/navigation";
 import {
   addFactAction,
@@ -113,7 +114,8 @@ export default async function ConversationDetailPage({
           </h1>
           <div className="text-sm text-neutral-500">+{waId}</div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <ExportButton all={[]} filtered={[]} filtreActif={false} single={{ waId, label: contact.nom || `+${waId}` }} />
           {contact.modeHumain ? (
             <InstantForm key="release" action={releaseToBotAction.bind(null, waId)} doneLabel="✅ Main rendue au bot">
               🤖 Rendre la main au bot

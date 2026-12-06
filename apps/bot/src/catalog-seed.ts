@@ -13,7 +13,7 @@ export const CHINA_ACCESS_CATALOGUES = [
   { cle: "catalogue_drones", fichier: "CA_DRONES_V92.pdf", nom: "Catalogue Drones DJI — China Access", description: "Les références DJI par gamme (section 47). À envoyer si le client choisit le PDF." },
   { cle: "catalogue_volants", fichier: "CA_VOLANTS_V92.pdf", nom: "Catalogue Volants auto sport — China Access", description: "Les familles de volants par marque (section 46). À envoyer si le client choisit le PDF." },
   { cle: "kit_affilie", fichier: "CA_KIT_AFFILIE_V93.pdf", nom: "Kit affilié — China Access", description: "Pour un nouvel affilié : fonctionnement du programme et offres (section 64)." },
-  { cle: "kit_vente", fichier: "CA_KIT_VENTE_V93.pdf", nom: "Kit de vente affilié — China Access", description: "Pour un affilié qui veut vendre : méthode TikTok, Snap et lives, messages types, objections (section 64)." },
+  { cle: "kit_vente", fichier: "CA_KIT_VENTE_V94.pdf", nom: "Kit de vente affilié — China Access", description: "Pour un affilié qui veut vendre : méthode TikTok, Snap et lives, messages types, objections (section 64)." },
 ] as const;
 
 const NEW_KEYS = new Set<string>(CHINA_ACCESS_CATALOGUES.map((c) => c.cle));
@@ -49,6 +49,13 @@ export async function installCatalogues(core: Core, seedDir: string, mediaDir: s
       const old = core.botFiles.byCle(cle);
       if (neuf && old && old.fichier !== neuf.fichier) core.botFiles.remove(old.id);
     }
+  }
+  // Kit de vente V9.4, une seule fois : retour à la réponse « 20 pièces par commande, mélangeables » à la
+  // question « Il y a un minimum ? » (décision de Jacob : réponse claire quand on la pose).
+  if (core.sends.claim("seed:kit_vente:v9.4")) {
+    const neuf = CHINA_ACCESS_CATALOGUES.find((c) => c.cle === "kit_vente");
+    const old = core.botFiles.byCle("kit_vente");
+    if (neuf && old && old.fichier !== neuf.fichier) core.botFiles.remove(old.id);
   }
   for (const c of CHINA_ACCESS_CATALOGUES) {
     if (core.botFiles.byCle(c.cle)) continue;

@@ -8,7 +8,7 @@ import { NIVEAU4_MESSAGE, NIVEAU4_MESSAGE_V8, isRealQuestion, type Core, type Lo
  * les nouveaux fichiers, et tous les anciens PDF périmés (CATALOGUE_…, « ARBI JACOB ») sont désactivés.
  */
 export const CHINA_ACCESS_CATALOGUES = [
-  { cle: "catalogue_apple", fichier: "CA_APPLE_TECH_V92.pdf", nom: "Catalogue Apple & Tech — China Access", description: "Grille Apple, consoles et reconditionné (section 38). À envoyer si le client choisit le PDF plutôt que la réponse modèle par modèle." },
+  { cle: "catalogue_apple", fichier: "CA_APPLE_TECH_V93.pdf", nom: "Catalogue Apple & Tech — China Access", description: "Grille Apple, consoles et reconditionné (section 38). À envoyer si le client choisit le PDF plutôt que la réponse modèle par modèle." },
   { cle: "catalogue_vehicules", fichier: "CA_VEHICULES_V92.pdf", nom: "Catalogue Véhicules électriques — China Access", description: "31 véhicules électriques, deux prix par modèle (section 39). À envoyer si le client choisit le PDF." },
   { cle: "catalogue_drones", fichier: "CA_DRONES_V92.pdf", nom: "Catalogue Drones DJI — China Access", description: "Les références DJI par gamme (section 47). À envoyer si le client choisit le PDF." },
   { cle: "catalogue_volants", fichier: "CA_VOLANTS_V92.pdf", nom: "Catalogue Volants auto sport — China Access", description: "Les familles de volants par marque (section 46). À envoyer si le client choisit le PDF." },
@@ -34,6 +34,13 @@ export async function installCatalogues(core: Core, seedDir: string, mediaDir: s
         log.info({ cle: f.cle }, "old_catalogue_disabled_v92");
       }
     }
+  }
+  // V9.3, une seule fois : catalogue Apple sans la ligne « Quantité minimum » (décision de Jacob : le bot ne parle
+  // jamais du minimum de lui-même). L'ancienne fiche est retirée pour être recréée avec le nouveau PDF.
+  if (core.sends.claim("seed:catalogue_apple:v9.3")) {
+    const apple = CHINA_ACCESS_CATALOGUES.find((c) => c.cle === "catalogue_apple");
+    const old = core.botFiles.byCle("catalogue_apple");
+    if (apple && old && old.fichier !== apple.fichier) core.botFiles.remove(old.id);
   }
   for (const c of CHINA_ACCESS_CATALOGUES) {
     if (core.botFiles.byCle(c.cle)) continue;

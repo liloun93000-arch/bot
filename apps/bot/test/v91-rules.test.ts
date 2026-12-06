@@ -169,6 +169,7 @@ describe("V9.1 — catalogues PDF installés automatiquement", () => {
     const seed = mkdtempSync(join(tmpdir(), "seed-"));
     const media = mkdtempSync(join(tmpdir(), "media-"));
     for (const f of ["APPLE_TECH", "VEHICULES", "DRONES", "VOLANTS", "KIT_AFFILIE", "KIT_VENTE"]) writeFileSync(join(seed, `CA_${f}_V92.pdf`), "%PDF-1.4");
+    writeFileSync(join(seed, "CA_APPLE_TECH_V93.pdf"), "%PDF-1.4");
     core.botFiles.create({ cle: "catalogue_drones_arbi", nom: "Catalogue drones ARBI JACOB", description: "", fichier: "old.pdf", mime: "application/pdf", kind: "document", taille: 1 });
     core.botFiles.create({ cle: "plaquette", nom: "Plaquette", description: "", fichier: "p.pdf", mime: "application/pdf", kind: "document", taille: 1 });
     await installCatalogues(core, seed, media, silentLogger());

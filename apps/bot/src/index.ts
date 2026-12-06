@@ -34,6 +34,7 @@ import { setupMonitoring, pairingCode } from "./monitoring";
 import { templateCatchup } from "./template-catchup";
 import { dirname, join } from "node:path";
 import { SalesAgent } from "./agent";
+import { applyJacobSettings } from "./jacob-settings";
 import { loadConfig } from "./config";
 import { createHandler } from "./handler";
 import { DebounceQueue } from "./queue";
@@ -138,6 +139,7 @@ async function main(): Promise<void> {
   auditCasquettes(core, log);
   cleanupSmallTalkAlerts(core, log);
   await installCatalogues(core, join(dirname(config.CATALOGUE_PATH), "catalogues"), config.MEDIA_DIR, log);
+  applyJacobSettings(core, log);
 
   const gate = createGate({
     getContact: (waId) => {

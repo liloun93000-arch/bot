@@ -6,6 +6,7 @@ export * from "./kimi-balance";
 export * from "./credit-alerts";
 export * from "./db";
 export * from "./delivery";
+export * from "./prospects";
 export * from "./director";
 export * from "./documents";
 export * from "./intents";

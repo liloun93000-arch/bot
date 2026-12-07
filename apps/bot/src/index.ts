@@ -35,6 +35,7 @@ import { templateCatchup } from "./template-catchup";
 import { dirname, join } from "node:path";
 import { SalesAgent } from "./agent";
 import { applyJacobSettings } from "./jacob-settings";
+import { prospectsTick } from "./prospects-job";
 import { loadConfig } from "./config";
 import { createHandler } from "./handler";
 import { DebounceQueue } from "./queue";
@@ -425,6 +426,10 @@ async function main(): Promise<void> {
     void relanceTick({ core, wa, llm, model: config.ANTHROPIC_MODEL, log });
   }, 5 * 60 * 1000);
   relanceTimer.unref?.();
+  // Suivi des prospects : tri quotidien + relances demandées par les clients (voir prospects-job.ts).
+  setTimeout(() => void prospectsTick({ core, wa, llm, model: config.ANTHROPIC_MODEL, log }), 150_000);
+  const prospectsTimer = setInterval(() => void prospectsTick({ core, wa, llm, model: config.ANTHROPIC_MODEL, log }), 10 * 60 * 1000);
+  prospectsTimer.unref?.();
 
   let stripeTimer: NodeJS.Timeout | undefined;
   if (config.STRIPE_SECRET_KEY) {

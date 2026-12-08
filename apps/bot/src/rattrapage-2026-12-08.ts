@@ -10,7 +10,7 @@ const DEPUIS = Date.parse("2026-12-08T04:30:00Z");
 const APPLE = "https://chinacces.com/products/fournisseur-apple";
 const JACOB = "https://wa.me/33778783701";
 
-const MESSAGES: Array<{ waId: string; text: string }> = [
+const MESSAGES: Array<{ waId: string; text: string; depuis?: number }> = [
   {
     waId: "33777568476",
     text: `Salut, pour tes 20 iPhone 12 mini et 13 mini : ces modèles ne sont pas dans notre grille, c'est le fournisseur Apple qui te donne directement le prix et la dispo une fois l'accès pris (250 €, à vie). Et 20 pièces, c'est pile le minimum de commande. Attention, il ne reste que 3 places pour ce fournisseur. Accès par carte ici : ${APPLE} ou avec Jacob sur WhatsApp : ${JACOB}`,
@@ -31,6 +31,17 @@ const MESSAGES: Array<{ waId: string; text: string }> = [
     waId: "33787251113",
     text: `Salut Kévin, pour le 17 Pro Max 512 Go reconditionné : c'est le fournisseur Apple qui te donne le prix exact selon le grade et le stock, directement une fois l'accès pris (250 €, à vie). Il ne reste que 3 places pour ce fournisseur. Accès par carte : ${APPLE} ou avec Jacob sur WhatsApp : ${JACOB}`,
   },
+  // Demandés par Jacob à 6 h 28 : son premier envoi depuis le tableau de bord a été refusé par WhatsApp (fenêtre fermée).
+  {
+    waId: "33610052027",
+    depuis: Date.parse("2026-12-08T05:35:00Z"),
+    text: `Salut, c'est Jacob 👋 Pour Shopper Pro, écris-moi directement sur WhatsApp au +33 7 78 78 37 01 : ${JACOB} et je te donne le moyen de paiement tout de suite.`,
+  },
+  {
+    waId: "33663318241",
+    depuis: Date.parse("2026-12-08T05:35:00Z"),
+    text: `Salut, c'est Jacob 👋 Pour ton compte Snap, écris-moi directement sur WhatsApp au +33 7 78 78 37 01 : ${JACOB} et on regarde ça ensemble.`,
+  },
   {
     waId: "32466156926",
     text: `Bonjour, pour vos lots d'iPhone 8, SE 2020 et SE 2022 : ces modèles ne sont pas dans notre grille, c'est le fournisseur Apple qui vous donne directement les prix et la dispo une fois l'accès pris (250 €, à vie). Il ne reste que 3 places pour ce fournisseur. Accès par carte : ${APPLE} ou avec Jacob sur WhatsApp : ${JACOB}`,
@@ -45,10 +56,12 @@ export async function sendCatchup(deps: { core: Core; wa: Pick<WhatsAppClient, "
   if (h < 10 || h >= 20) return;
   const template = String(core.settings.get("relance_template_name") ?? "").trim();
   for (const m of MESSAGES) {
-    const key = `catchup:2026-12-08:${m.waId}`;
+    const key = `catchup:2026-12-08:${m.waId}${m.depuis ? ":jacob" : ""}`;
     const contact = core.contacts.get(m.waId) as { opt_out?: number; optOut?: number | boolean } | null | undefined;
     if (!contact || contact.opt_out === 1 || contact.optOut === 1 || contact.optOut === true) continue;
-    const moved = core.sqlite.prepare(`SELECT 1 FROM messages WHERE wa_id = ? AND ts >= ? LIMIT 1`).get(m.waId, DEPUIS);
+    const moved = m.depuis
+      ? core.sqlite.prepare(`SELECT 1 FROM messages WHERE wa_id = ? AND role = 'user' AND ts >= ? LIMIT 1`).get(m.waId, m.depuis)
+      : core.sqlite.prepare(`SELECT 1 FROM messages WHERE wa_id = ? AND ts >= ? LIMIT 1`).get(m.waId, DEPUIS);
     if (moved) continue;
     if (!core.sends.claim(key)) continue;
     try {

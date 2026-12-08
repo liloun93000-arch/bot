@@ -78,6 +78,8 @@ export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) 
 
   return {
     monitor,
+    /** Message libre à Tonton (Telegram), sans incident. */
+    notifyText(text: string): void { void notifier?.send(text).catch(() => undefined); },
     /** Appelé quand le solde Kimi remonte alors qu'un incident de crédits était ouvert : on rattrape les messages. */
     setOnRecharge(fn: () => void) { onRecharge = fn; },
 

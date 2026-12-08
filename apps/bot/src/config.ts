@@ -47,6 +47,12 @@ const envSchema = z.object({
   TRANSCRIBE_COST_CENTS_PER_MIN: z.coerce.number().nonnegative().default(0.6),
   /** Analyse des photos clients par le modèle (vision). "false" pour la couper. */
   VISION_ENABLED: z.string().default("true"),
+  /** Secours / bascule OpenAI : clé vide = fonction inactive. LLM_PROVIDER : "" (auto) | "kimi" | "openai". */
+  OPENAI_API_KEY: z.string().default(""),
+  OPENAI_MODEL: z.string().default("gpt-5.6-terra"),
+  OPENAI_BASE_URL: z.string().default(""),
+  OPENAI_REASONING_EFFORT: z.string().default(""),
+  LLM_PROVIDER: z.string().default(""),
 });
 
 export type Config = z.infer<typeof envSchema>;

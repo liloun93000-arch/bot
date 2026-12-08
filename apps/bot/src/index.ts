@@ -43,6 +43,7 @@ import { createHandler } from "./handler";
 import { DebounceQueue } from "./queue";
 import { buildServer } from "./server";
 import { createSophia } from "./sophia";
+import { createOpenAiCreate, installFailover } from "./openai-shim";
 import { readFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
 
@@ -188,12 +189,29 @@ async function main(): Promise<void> {
   );
 
   // Chaque appel LLM est compté et facturé au client (montant = coût interne × marge).
+  const rawLlm = createLlmClient({
+    apiKey: config.ANTHROPIC_API_KEY,
+    baseUrl: config.ANTHROPIC_BASE_URL || undefined,
+    model: config.ANTHROPIC_MODEL,
+  });
+  if (config.OPENAI_API_KEY) {
+    const state = (): string | null => (core.sqlite.prepare(`SELECT value FROM monitor_state WHERE key = 'llm_provider_actif'`).get() as { value: string } | undefined)?.value ?? null;
+    installFailover(rawLlm, {
+      openai: createOpenAiCreate({ apiKey: config.OPENAI_API_KEY, model: config.OPENAI_MODEL, baseUrl: config.OPENAI_BASE_URL, reasoningEffort: config.OPENAI_REASONING_EFFORT }),
+      mode: config.LLM_PROVIDER,
+      getState: state,
+      setState: (v) => void core.sqlite.prepare(`INSERT OR REPLACE INTO monitor_state (key, value) VALUES ('llm_provider_actif', ?)`).run(v),
+      log,
+      notify: (t) => mon.notifyText(t),
+    });
+    log.info(`openai_secours actif modele=${config.OPENAI_MODEL} mode=${config.LLM_PROVIDER || "auto"} bascule_deja_faite=${state() === "openai"}`);
+    // Vérification gratuite du modèle (aucun jeton consommé).
+    void fetch(`${(config.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "")}/models/${encodeURIComponent(config.OPENAI_MODEL)}`, { headers: { Authorization: `Bearer ${config.OPENAI_API_KEY}` } })
+      .then((r) => log.info(`openai_verification modele=${config.OPENAI_MODEL} http=${r.status}`))
+      .catch((e) => log.warn(`openai_verification_echec ${String(e).slice(0, 120)}`));
+  }
   const llm = mon.wrapLlm(withUsageMetering(
-    createLlmClient({
-      apiKey: config.ANTHROPIC_API_KEY,
-      baseUrl: config.ANTHROPIC_BASE_URL || undefined,
-      model: config.ANTHROPIC_MODEL,
-    }),
+    rawLlm,
     {
       inputCentsPerMTok: config.LLM_COST_INPUT_CENTS_PER_MTOK,
       outputCentsPerMTok: config.LLM_COST_OUTPUT_CENTS_PER_MTOK,

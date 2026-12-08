@@ -19,6 +19,8 @@ import {
   type AlertDeps,
   reclassifyQuestions,
   ensureRelanceTemplate,
+  ensureAlertTemplateV2,
+  ALERT_TEMPLATE_V2,
   listPhoneNumbers,
   isDirector,
   RELANCE_TEMPLATE_NAME,
@@ -120,6 +122,28 @@ async function main(): Promise<void> {
       if (!cur && cand && cand.bodyVars === 6 && (cand.buttons ?? []).includes("URL")) {
         core.settings.set("alert_template_name", "gl_alerte_admin");
         log.info(`alert_template_corrige ${aName} -> gl_alerte_admin (6 variables + bouton URL, approuvé)`);
+      }
+      // Bouton « Ouvrir la conversation » : l'ancien modèle pointe vers un ancien domaine Railway. On fait valider
+      // une copie dont le bouton ouvre le tableau de bord actuel, et on bascule dessus dès que Meta l'approuve.
+      if (out.wabaId) {
+        const wabaId = out.wabaId;
+        const checkV2 = async (): Promise<boolean> => {
+          const v2 = await ensureAlertTemplateV2(env, wabaId, process.env.ALERT_DASHBOARD_BASE || "https://www.arbijacob.com");
+          log.info(`alert_template_v2 action=${v2.action} detail=${v2.detail.slice(0, 300)}`);
+          if (v2.action !== "approuve") return v2.action === "refuse" || v2.action === "source_introuvable";
+          if (String(core.settings.get("alert_template_name") ?? "") === "gl_alerte_admin") {
+            core.settings.set("alert_template_name", ALERT_TEMPLATE_V2);
+            log.info(`alert_template_corrige gl_alerte_admin -> ${ALERT_TEMPLATE_V2} (bouton vers le tableau de bord actuel)`);
+          }
+          return true;
+        };
+        // Meta valide en quelques minutes à quelques heures : on revérifie toutes les 30 min jusqu'à la décision.
+        if (!(await checkV2())) {
+          const timer = setInterval(() => {
+            void checkV2().then((done) => { if (done) clearInterval(timer); }).catch(() => {});
+          }, 30 * 60_000);
+          timer.unref?.();
+        }
       }
       const usable = out.action === "deja_approuve" || out.action === "en_attente" || out.action === "soumis";
       if (usable && !String(core.settings.get("relance_template_name") ?? "").trim()) {

@@ -202,3 +202,55 @@ export async function listPhoneNumbers(env: { token?: string; wabaId?: string; p
     return (j.data ?? []).map((n) => `${n.id}${n.id === env.phoneNumberId ? "(CONFIGURÉ)" : ""}|${n.display_phone_number}|nom=${n.verified_name}|statut_nom=${n.name_status}|etat=${n.status}|mode=${n.account_mode}|plateforme=${n.platform_type}|palier=${n.messaging_limit_tier}|ajoute=${n.last_onboarded_time}|webhook=${JSON.stringify(n.webhook_configuration ?? {}).replace(/\"/g, "'")}`).join(" ;; ") || "aucun";
   } catch (e) { return `exception ${String(e).slice(0, 100)}`; }
 }
+
+/** Copie du modèle d'alerte dont le bouton « Ouvrir la conversation » pointe vers le bon domaine du tableau de bord. */
+export const ALERT_TEMPLATE_V2 = "gl_alerte_admin_v2";
+
+export interface AlertTemplateOutcome {
+  action: "approuve" | "en_attente" | "soumis" | "refuse" | "source_introuvable" | "echec";
+  detail: string;
+}
+
+/**
+ * Le bouton URL d'un template Meta est figé chez Meta (pas dans le code). Si `gl_alerte_admin` pointe vers un
+ * ancien domaine, on soumet une copie à l'identique (même texte, mêmes variables) dont le bouton ouvre
+ * `${dashboardBase}/admin/conversations/{{1}}`. Ne soumet jamais deux fois.
+ */
+export async function ensureAlertTemplateV2(e: MetaEnv, wabaId: string, dashboardBase: string): Promise<AlertTemplateOutcome> {
+  try {
+    const baseUrl = dashboardBase.replace(/\/+$/, "");
+    const mine = await getJson(e, `/${wabaId}/message_templates?name=${ALERT_TEMPLATE_V2}&fields=name,status,language&limit=20`);
+    const existing = ((mine.json?.data ?? []) as Array<{ name?: string; status?: string }>).find((t) => t.name === ALERT_TEMPLATE_V2);
+    if (existing) {
+      const st = String(existing.status ?? "");
+      if (st === "APPROVED") return { action: "approuve", detail: `${ALERT_TEMPLATE_V2} approuvé` };
+      if (st === "PENDING" || st === "IN_APPEAL") return { action: "en_attente", detail: `${ALERT_TEMPLATE_V2} en attente chez Meta` };
+      return { action: "refuse", detail: `${ALERT_TEMPLATE_V2} statut ${st}` };
+    }
+    const src = await getJson(e, `/${wabaId}/message_templates?name=gl_alerte_admin&fields=name,status,language,category,components&limit=20`);
+    const tpl = ((src.json?.data ?? []) as Array<Record<string, any>>).find((t) => t.name === "gl_alerte_admin" && t.status === "APPROVED");
+    if (!tpl) return { action: "source_introuvable", detail: "gl_alerte_admin introuvable ou non approuvé" };
+    const components = (tpl.components as Array<Record<string, any>>).map((c) => {
+      if (c.type !== "BUTTONS") return c;
+      return {
+        type: "BUTTONS",
+        buttons: (c.buttons as Array<Record<string, any>>).map((b) =>
+          b.type === "URL"
+            ? { type: "URL", text: b.text, url: `${baseUrl}/admin/conversations/{{1}}`, example: [`${baseUrl}/admin/conversations/33600000000`] }
+            : b,
+        ),
+      };
+    });
+    const r = await fetch(`${base(e)}/${wabaId}/message_templates`, {
+      method: "POST",
+      headers: { ...auth(e), "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(T),
+      body: JSON.stringify({ name: ALERT_TEMPLATE_V2, language: tpl.language, category: tpl.category ?? "UTILITY", components }),
+    });
+    const json = (await r.json().catch(() => ({}))) as { status?: string; error?: { message?: string; error_user_msg?: string } };
+    if (!r.ok) return { action: "refuse", detail: json.error?.error_user_msg || json.error?.message || `HTTP ${r.status}` };
+    return { action: "soumis", detail: `${ALERT_TEMPLATE_V2} soumis (statut ${json.status ?? "PENDING"})` };
+  } catch (err) {
+    return { action: "echec", detail: err instanceof Error ? err.message : String(err) };
+  }
+}

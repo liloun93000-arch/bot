@@ -74,7 +74,7 @@ export async function sendNiveau4(
  * niveau4_humain / get_offer / send_menu restent exécutables pour compatibilité.
  */
 export function exposedTools(opts: { knowledge?: boolean } = {}): Anthropic.Messages.Tool[] {
-  const base = [...toolDefinitions.filter((t) => ["send_file", "save_lead", "raise_alert"].includes(t.name)), askDirectorTool, offtopicTool];
+  const base = [...toolDefinitions.filter((t) => ["send_file", "save_lead", "raise_alert"].includes(t.name)), askDirectorTool, offtopicTool, payRequestTool];
   return opts.knowledge ? [...base, knowledgeTool] : base;
 }
 
@@ -148,7 +148,7 @@ export const toolDefinitions: Anthropic.Messages.Tool[] = [
   {
     name: "raise_alert",
     description:
-      "Alerte IMMÉDIATE de Jacob (notification WhatsApp + dashboard) : réclamation, litige, client agressif, négociation, demande de paiement, sujet sensible. Après l'appel, dis simplement au client que Jacob a été prévenu et reviendra vers lui rapidement.",
+      "Alerte IMMÉDIATE de Jacob (notification WhatsApp + dashboard), UNIQUEMENT pour un litige, une demande de remboursement ou un achat déjà payé qui pose problème (règle « Quand prévenir Jacob »). Jamais pour un paiement ou un appel (outil client_pret_a_payer), jamais pour un prix ou un produit. Après l'appel, dis simplement au client que Jacob a sa demande.",
     input_schema: {
       type: "object",
       properties: {
@@ -173,7 +173,7 @@ export const toolDefinitions: Anthropic.Messages.Tool[] = [
 export const askDirectorTool: Anthropic.Messages.Tool = {
   name: "ask_director",
   description:
-    "Crée une ALERTE pour Jacob (script, section 14) dans l'un des cinq cas : information absente de la base, client insatisfait de ta réponse, erreur probable de ta part, demande hors catalogue (après-vente / litige : raise_alert). Jacob est notifié avec la question, le contexte et la photo éventuelle, et reprend lui-même la conversation ici. Après l'appel, écris toi-même le message au client selon le résultat de l'outil. N'invente jamais à la place ; jamais pour un prix présent dans la base.",
+    "Crée une ALERTE pour Jacob, UNIQUEMENT dans les cas de la règle « Quand prévenir Jacob » (question sur nos offres elles-mêmes vraiment absente de tes connaissances, chez un client intéressé ; litige : raise_alert). JAMAIS pour un prix, une disponibilité, un détail de produit, un produit qu'on n'a pas, un paiement ou un appel (outil client_pret_a_payer). Jacob est notifié et peut reprendre la conversation. Après l'appel, écris toi-même le message au client selon le résultat de l'outil.",
   input_schema: {
     type: "object",
     properties: {
@@ -196,6 +196,23 @@ export const offtopicTool: Anthropic.Messages.Tool = {
   },
 };
 const offtopicSchema = z.object({ motif: z.string().optional() });
+/** Case « Veulent payer » : fiche dans le tableau de bord + notification WhatsApp à Jacob (pas une alerte). */
+export const payRequestTool: Anthropic.Messages.Tool = {
+  name: "client_pret_a_payer",
+  description:
+    "À appeler DÈS QUE (1) le client dit clairement qu'il veut acheter ou payer (« je prends », « je veux l'accès », « comment je paye », « envoie un RIB »), type = paiement ; ou (2) le client demande un appel ou à parler à Jacob au téléphone, type = appel. Crée une fiche « Veulent payer » dans le tableau de bord de Jacob et le notifie sur WhatsApp. Ce n'est PAS une alerte : tu continues la conversation normalement, et dans la même réponse tu donnes au client l'étape de paiement (règle « Paiement ») ou, pour un appel, le numéro de Jacob avec le lien direct. Une seule fois par demande.",
+  input_schema: {
+    type: "object",
+    properties: {
+      type: { type: "string", enum: ["paiement", "appel"] },
+      offre: { type: "string", description: "L'offre exacte (ex. « Accès fournisseur Apple 250 € », « LLC New Mexico Prestige »)" },
+      detail: { type: "string", description: "Précision utile pour Jacob en une phrase (moyen de paiement voulu, créneau d'appel, quantité…)" },
+    },
+    required: ["type"],
+  },
+};
+const payRequestSchema = z.object({ type: z.enum(["paiement", "appel"]), offre: z.string().optional(), detail: z.string().optional() });
+
 
 const askDirectorSchema = z.object({ question: z.string().min(3), categorie: z.string().optional() });
 
@@ -231,6 +248,7 @@ export interface ToolContext {
 }
 
 export { recentClientPhotos } from "./escalation";
+import { recordPayRequest } from "./pay-request";
 
 export async function executeTool(
   name: string,
@@ -324,7 +342,7 @@ export async function executeTool(
         }
         ctx.flags.alertFired = true;
         logDecision(log, "niveau4_redirected_to_escalation", { waId, motif, escalationId: out.escalationId, ackSent: out.ackSent });
-        if (core.settings.get("escalation_mode") !== "question") return out.deduped ? "Une alerte est déjà ouverte pour ce client : Jacob est prévenu. Ne répète pas l'annonce ; réponds simplement à ce que le client vient de dire (s'il dit juste merci / ok, une réponse très courte suffit). Jamais son numéro." : "Alerte créée : Jacob est prévenu (question, contexte, photo éventuelle) et reprendra la conversation ici. Écris maintenant TOI-MÊME au client, comme le script l'indique (section 14) : ce que tu sais déjà + tu fais remonter à Jacob qui revient vers lui ici même + tu continues sur ce que tu peux traiter. Jamais son numéro.";
+        if (core.settings.get("escalation_mode") !== "question") return out.deduped ? "Une alerte est déjà ouverte pour ce client : Jacob est prévenu. Ne répète pas l'annonce ; réponds simplement à ce que le client vient de dire (s'il dit juste merci / ok, une réponse très courte suffit). Jamais son numéro." : "Alerte créée : Jacob est prévenu (question, contexte, photo éventuelle) et reprendra la conversation ici. Écris maintenant TOI-MÊME au client : ce que tu sais déjà, que Jacob a sa demande (une seule fois, sans promettre de délai ni de réponse précise), puis continue sur ce que tu peux traiter. Jamais son numéro.";
         ctx.flags.escalationAckSent = true;
         return "Demande transmise à Jacob en interne et le client a été prévenu (une seule fois). Ta réponse doit être VIDE : n'ajoute rien, ne donne aucun numéro.";
       }
@@ -395,6 +413,21 @@ export async function executeTool(
       return fresh.length === 0 ? `${head}Tout ce que tu demandes est déjà dans ton contexte ci-dessus : utilise-le.` : `${head}${renderSections(k.split, fresh)}${note}`;
     }
 
+    case "client_pret_a_payer": {
+      const parsed = payRequestSchema.safeParse(input);
+      if (!parsed.success) return "Erreur : `type` doit être « paiement » ou « appel ».";
+      const out = await recordPayRequest(
+        { core, log, alertDeps: ctx.alertDeps },
+        { waId, type: parsed.data.type, offre: parsed.data.offre, detail: parsed.data.detail, dernierMessage: ctx.lastClientMessage },
+      );
+      const contact = core.settings.get("contact_direct");
+      const suite =
+        parsed.data.type === "appel"
+          ? `Donne-lui maintenant le numéro de Jacob pour l'appel : ${contact} (lien direct : https://wa.me/33778783701), en lui disant de lui écrire sur WhatsApp avec le sujet de l'appel.`
+          : "Applique maintenant la règle « Paiement » dans ta réponse (lien de la boutique ou numéro de Jacob selon l'offre).";
+      return `${out.created ? "Fiche « Veulent payer » créée, Jacob est notifié." : "Fiche déjà ouverte pour ce client, Jacob est déjà notifié."} Ne dis PAS au client que Jacob va revenir vers lui. ${suite}`;
+    }
+
     case "hors_sujet": {
       const parsed = offtopicSchema.safeParse(input);
       if (!parsed.success) return "Erreur : `motif` invalide.";
@@ -433,7 +466,7 @@ export async function executeTool(
       }
       // La question reste « non répondue » côté statistiques tant que Jacob n'a pas répondu.
       ctx.flags.alertFired = true;
-      if (core.settings.get("escalation_mode") !== "question") return out.deduped ? "Une alerte est déjà ouverte pour ce client : Jacob est prévenu. Ne répète pas l'annonce ; réponds simplement à ce que le client vient de dire (s'il dit juste merci / ok, une réponse très courte suffit). Jamais son numéro." : "Alerte créée : Jacob est prévenu (question, contexte, photo éventuelle) et reprendra la conversation ici. Écris maintenant TOI-MÊME au client, comme le script l'indique (section 14) : ce que tu sais déjà + tu fais remonter à Jacob qui revient vers lui ici même + tu continues sur ce que tu peux traiter. Jamais son numéro.";
+      if (core.settings.get("escalation_mode") !== "question") return out.deduped ? "Une alerte est déjà ouverte pour ce client : Jacob est prévenu. Ne répète pas l'annonce ; réponds simplement à ce que le client vient de dire (s'il dit juste merci / ok, une réponse très courte suffit). Jamais son numéro." : "Alerte créée : Jacob est prévenu (question, contexte, photo éventuelle) et reprendra la conversation ici. Écris maintenant TOI-MÊME au client : ce que tu sais déjà, que Jacob a sa demande (une seule fois, sans promettre de délai ni de réponse précise), puis continue sur ce que tu peux traiter. Jamais son numéro.";
       ctx.flags.escalationAckSent = true;
       return out.deduped && !out.ackSent
         ? "Jacob a déjà été sollicité (réponse attendue) et le client a déjà été prévenu. Ta réponse doit être VIDE : ne renvoie AUCUN message d'attente."

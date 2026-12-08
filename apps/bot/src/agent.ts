@@ -1,3 +1,4 @@
+import { isCallRequest, recordPayRequest } from "./pay-request";
 import type Anthropic from "@anthropic-ai/sdk";
 import {
   allowedAmounts,
@@ -325,7 +326,7 @@ export class SalesAgent {
     ];
     // Script V9.1, section 11 : le numéro de Jacob est permis au moment du PAIEMENT (paiement autrement
     // que par carte, offre personnelle hors boutique). Partout ailleurs, il est retiré.
-    if (isPaymentStage(analysis.combinedText) || isPaymentReply(reply)) return { text: reply, blocked: false };
+    if (isPaymentStage(analysis.combinedText) || isPaymentReply(reply) || isCallRequest(analysis.combinedText)) return { text: reply, blocked: false };
     const cleaned = stripJacobNumbers(reply, numbers);
     if (cleaned.stripped) {
       logDecision(log, "jacob_number_stripped", { waId });
@@ -612,7 +613,7 @@ export class SalesAgent {
         messages.push({ role: "assistant", content: text });
         messages.push({
           role: "user",
-          content: `[Consigne interne, invisible pour le client] Les montants ${fromViolations.join(", ")} € sont des prix DE DÉPART : reformule en le disant explicitement (« à partir de », « dès », « le prix final dépend du projet »). Garde le même fond.`,
+          content: `[Consigne interne, invisible pour le client] Ta réponse ci-dessus N'A PAS été envoyée au client. Réécris-la EN ENTIER, avec exactement le même fond, en présentant simplement les montants ${fromViolations.join(", ")} € comme des prix de départ (« à partir de » ou « dès »). C'est ta seule réponse : ne commence pas par « petite précision », ne te corrige pas, n'ajoute pas « le prix final dépend du projet ».`,
         });
         continue;
       }
@@ -664,6 +665,15 @@ export class SalesAgent {
 
       const guarded = await this.guardReply(waId, text, analysis);
       if (guarded.blocked) flags.alertFired = true;
+
+      // Case « Veulent payer » : si la réponse donne le numéro de Jacob (paiement ou appel) sans que le modèle
+      // ait appelé l'outil, la fiche et la notification sont créées quand même (dédoublonnées).
+      if (!guarded.blocked && /778\s?78\s?37\s?01|wa\.me\/33778783701/.test(guarded.text)) {
+        await recordPayRequest(
+          { core, log, alertDeps: this.deps.alertDeps },
+          { waId, type: isCallRequest(analysis.combinedText) ? "appel" : "paiement", dernierMessage: analysis.combinedText.slice(0, 300) },
+        ).catch((err) => log.error({ waId, err: String(err) }, "pay_request_fallback_failed"));
+      }
 
       // Le bot ANNONCE qu'il transmet à Jacob (« je transmets ta demande à Jacob », « je fais remonter »…)
       // sans avoir appelé l'outil d'alerte : on crée l'alerte nous-mêmes. Aucune annonce ne doit rester

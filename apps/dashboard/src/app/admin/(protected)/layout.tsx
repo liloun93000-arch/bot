@@ -23,11 +23,13 @@ export default async function ProtectedLayout({ children }: { children: React.Re
   // Compteur unique « à traiter par Jacob » : questions inconnues + alertes ouvertes.
   const jacobCount = jacobPendingCount(core);
   const aToi = core.prospects.list().filter((p) => p.decision === "a_toi").length;
+  const veulentPayer = core.payRequests.countNew();
 
   // Tout le back-office vit sous /admin ; la racine du domaine est le site public.
   const nav: NavItem[] = [
     { href: "/admin", label: "Vue d'ensemble", icon: "home" },
     { href: "/admin/conversations", label: "Conversations", icon: "chat", badge: aRepondre, tone: "red" },
+    { href: "/admin/paiements", label: "💶 Veulent payer", icon: "target", badge: veulentPayer, tone: "red" },
     { href: "/admin/leads", label: "Clients prêts à acheter", icon: "target", badge: nouveauxLeads, tone: "amber" },
     { href: "/admin/prospects", label: "Prospects", icon: "target", badge: aToi, tone: "red" },
     { href: "/admin/analyse", label: "Analyse & Suggestions IA", icon: "chart" },

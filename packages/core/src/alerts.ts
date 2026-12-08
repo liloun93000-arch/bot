@@ -178,17 +178,42 @@ export async function triggerAlert(
   core.contacts.setStatut(input.waId, "alerte");
   logDecision(log, "alert_created", { waId: input.waId, alertId, motif: input.motif });
 
-  const dashboardUrl = core.settings.get("dashboard_url");
-  const templateName = core.settings.get("alert_template_name");
-  const fullText = formatAlertText({
+  const channels = await notifyAdmins(deps, {
+    waId: input.waId,
     clientLabel,
     categorie: input.categorie,
     intention: input.intention,
     resume,
     motif: input.motif,
     dernierMessage: input.dernierMessage,
+    logRef: alertId,
+  });
+  const notifiedVia = channels.join(",") || "aucune";
+  core.alerts.setNotifiedVia(alertId, notifiedVia);
+  logDecision(log, "alert_notified", { alertId, notifiedVia, admins: channels.length });
+  return { alertId, notifiedVia, deduped: false };
+}
+
+/**
+ * Notifie les numéros admin actifs : template approuvé (passe hors fenêtre 24 h) → texte libre → e-mail.
+ * Utilisé par les alertes et par la case « Veulent payer ». Renvoie les canaux qui ont fonctionné.
+ */
+export async function notifyAdmins(
+  deps: AlertDeps,
+  n: { waId: string; clientLabel: string; categorie: string; intention: string; resume: string; motif: string; dernierMessage: string; logRef?: number | string },
+): Promise<string[]> {
+  const { core, log } = deps;
+  const dashboardUrl = core.settings.get("dashboard_url");
+  const templateName = core.settings.get("alert_template_name");
+  const fullText = formatAlertText({
+    clientLabel: n.clientLabel,
+    categorie: n.categorie,
+    intention: n.intention,
+    resume: n.resume,
+    motif: n.motif,
+    dernierMessage: n.dernierMessage,
     dashboardUrl,
-    waId: input.waId,
+    waId: n.waId,
   });
 
   const admins = core.settings.get("admin_numbers") as AdminNumber[];
@@ -202,16 +227,16 @@ export async function triggerAlert(
     // Meta rejette un corps HYDRATÉ > 1024 caractères (erreur 132018) : on
     // budgétise le résumé en fonction des autres paramètres + texte fixe.
     const TEMPLATE_BODY_FIXED = 113; // longueur du texte fixe du template alerte_admin
-    const p1 = flattenTemplateParam(clientLabel, 80);
-    const p2 = flattenTemplateParam(input.categorie, 40);
-    const p3 = flattenTemplateParam(input.intention || "—", 40);
-    const p5 = flattenTemplateParam(input.motif, 120);
-    const p6 = flattenTemplateParam(input.dernierMessage, 200);
+    const p1 = flattenTemplateParam(n.clientLabel, 80);
+    const p2 = flattenTemplateParam(n.categorie, 40);
+    const p3 = flattenTemplateParam(n.intention || "—", 40);
+    const p5 = flattenTemplateParam(n.motif, 120);
+    const p6 = flattenTemplateParam(n.dernierMessage, 200);
     const resumeBudget = Math.max(
       100,
       1024 - TEMPLATE_BODY_FIXED - (p1.length + p2.length + p3.length + p5.length + p6.length),
     );
-    const p4 = flattenTemplateParam(resume, Math.min(550, resumeBudget));
+    const p4 = flattenTemplateParam(n.resume, Math.min(550, resumeBudget));
     const templateLang = core.settings.get("alert_template_lang");
     const templateResult = await deps.wa.sendTemplate(adminWaId, templateName, templateLang, [
       {
@@ -229,7 +254,7 @@ export async function triggerAlert(
         type: "button",
         sub_type: "url",
         index: "0",
-        parameters: [{ type: "text", text: input.waId }],
+        parameters: [{ type: "text", text: n.waId }],
       },
     ]);
     if (templateResult.sent) {
@@ -245,7 +270,7 @@ export async function triggerAlert(
     }
 
     logDecision(log, "alert_whatsapp_notify_failed", {
-      alertId,
+      alertId: n.logRef,
       admin: adminWaId,
       template: templateResult.reason,
       texte: textResult.reason,
@@ -254,12 +279,9 @@ export async function triggerAlert(
 
   // 3) Repli e-mail si aucun WhatsApp n'est passé
   if (channels.length === 0) {
-    const emailed = await sendEmailFallback(deps, `🔔 Alerte ARBI JACOB — ${clientLabel}`, fullText);
+    const emailed = await sendEmailFallback(deps, `🔔 Alerte ARBI JACOB — ${n.clientLabel}`, fullText);
     if (emailed) channels.push("email");
   }
 
-  const notifiedVia = channels.join(",") || "aucune";
-  core.alerts.setNotifiedVia(alertId, notifiedVia);
-  logDecision(log, "alert_notified", { alertId, notifiedVia, admins: active.length });
-  return { alertId, notifiedVia, deduped: false };
+  return channels;
 }

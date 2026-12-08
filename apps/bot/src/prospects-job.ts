@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { classifyProspects, type Core, type Logger } from "@arbi/core";
 import type { RelanceDeps } from "./relance";
+import { sendCatchup } from "./rattrapage-2026-12-08";
 
 /**
  * Suivi des prospects (décision de Jacob, décembre 2026).
@@ -92,10 +93,18 @@ export async function prospectsTick(deps: RelanceDeps, now: number = Date.now())
     const { core, llm, model, log } = deps;
     const { day, hour } = parisParts(now);
     const premiere = core.sends.claim("prospects:init");
-    if (premiere || (hour >= 9 && core.sends.claim(`prospects:${day}`))) {
-      await classifyProspects({ core, llm, model, log }, now, premiere ? 150 : 80);
+    // Nouvelle règle de Jacob (8 décembre 2026) : un prix ou un devis n'est jamais « à toi ». Les décisions
+    // « à toi de jouer » prises par l'IA avant cette règle sont revues tout de suite, une seule fois.
+    const revue = core.sends.claim("prospects:regle-prix-2026-12-08");
+    if (revue) {
+      const n = core.sqlite.prepare(`UPDATE prospect_decisions SET last_msg_ts = 0 WHERE origine = 'ia' AND decision = 'a_toi'`).run() as { changes?: number };
+      log.info({ revues: n.changes }, "prospects_a_toi_a_revoir");
+    }
+    if (premiere || revue || (hour >= 9 && core.sends.claim(`prospects:${day}`))) {
+      await classifyProspects({ core, llm, model, log }, now, premiere || revue ? 150 : 80);
     }
     await sendRequestedRelances(deps, now);
+    await sendCatchup({ core: deps.core, wa: deps.wa, log: deps.log }, now);
   } catch (err) {
     deps.log.error({ err: String(err) }, "prospects_tick_failed");
   } finally {

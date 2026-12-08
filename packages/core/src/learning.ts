@@ -33,7 +33,7 @@ export function deterministicRejectReason(reponse: string): string | null {
   // qu'un vendeur écrit — ses réponses citent des prix — et l'apprentissage ne
   // se remplissait jamais. Restent bloquées les vraies fuites : coordonnées de
   // paiement, téléphone, e-mail, qui atterriraient dans un prompt PARTAGÉ.
-  if (PAYMENT_OUTBOUND_RE.test(clean)) return "lien ou coordonnée de paiement détecté";
+  if (PAYMENT_OUTBOUND_RE.test(clean) || /\b(?:IBAN|RIB)\b/i.test(clean)) return "lien ou coordonnée de paiement détecté";
   if (PHONE_FR_RE.test(clean)) return "numéro de téléphone détecté";
   if (EMAIL_RE.test(clean)) return "adresse e-mail détectée";
   if (clean.length < MIN_LENGTH) return "réponse trop courte";
@@ -54,7 +54,7 @@ export function deterministicRejectReasonQuestion(question: string): string | nu
   const clean = question.trim();
   // Idem : un client qui dit « j'ai 500 € de budget » ne doit pas faire perdre
   // l'exemple. Le montant est masqué, pas rejeté.
-  if (PAYMENT_OUTBOUND_RE.test(clean)) return "lien ou coordonnée de paiement détecté dans la question";
+  if (PAYMENT_OUTBOUND_RE.test(clean) || /\b(?:IBAN|RIB)\b/i.test(clean)) return "lien ou coordonnée de paiement détecté dans la question";
   if (PHONE_FR_RE.test(clean)) return "numéro de téléphone détecté dans la question";
   if (EMAIL_RE.test(clean)) return "adresse e-mail détectée dans la question";
   return null;

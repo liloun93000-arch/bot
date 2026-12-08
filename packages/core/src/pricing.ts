@@ -248,9 +248,10 @@ export const PAYMENT_OUTBOUND_RE = new RegExp(
     String.raw`revolut\.me`,
     String.raw`sumup\.`,
     String.raw`paylib`,
-    String.raw`\bIBAN\b`,
-    String.raw`\bRIB\b`,
+    // Les mots « RIB » / « IBAN » seuls ne bloquent plus (décision de Jacob, 8/12/2026) : un client qui
+    // demande « envoie un RIB » recevait une réponse figée et une alerte. Seuls les vrais numéros bloquent.
     String.raw`\bFR\d{2}(?:\s?\d{4}){5}(?:\s?\d{1,3})?\b`, // IBAN FR
+    String.raw`\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b`, // IBAN (autres pays)
     String.raw`\b(?:bc1|[13])[a-km-zA-HJ-NP-Z1-9]{25,39}\b`, // BTC
     String.raw`\b0x[a-fA-F0-9]{40}\b`, // ETH/EVM
   ].join("|"),

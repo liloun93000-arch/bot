@@ -262,6 +262,11 @@ async function main(): Promise<void> {
     }
   };
   const visionOn = config.VISION_ENABLED.toLowerCase() !== "false";
+  // Kimi ne lit pas les images : si une clé OpenAI existe, les photos passent toujours par OpenAI (même s'il reste du solde Kimi).
+  const visionLlm = config.OPENAI_API_KEY
+    ? ({ messages: { create: createOpenAiCreate({ apiKey: config.OPENAI_API_KEY, model: config.OPENAI_MODEL, baseUrl: config.OPENAI_BASE_URL, reasoningEffort: config.OPENAI_REASONING_EFFORT }) } } as unknown as typeof llm)
+    : llm;
+  if (config.OPENAI_API_KEY) log.info(`vision_via_openai modele=${config.OPENAI_MODEL}`);
 
   const handler = createHandler({
     core,
@@ -289,7 +294,7 @@ async function main(): Promise<void> {
   );
 
   const sophia = process.env.SOPHIA_TG_BOT_TOKEN
-    ? createSophia({ core, log, token: process.env.SOPHIA_TG_BOT_TOKEN, llm, model: config.ANTHROPIC_MODEL, auto: process.env.SOPHIA_AUTO === "1" })
+    ? createSophia({ core, log, token: process.env.SOPHIA_TG_BOT_TOKEN, llm: visionLlm, model: config.ANTHROPIC_MODEL, auto: process.env.SOPHIA_AUTO === "1" })
     : null;
   void sophia?.diagnose().then((ok) => { if (ok) sophia.start(); else log.warn("sophia_non_demarree (jeton ou accès Telegram invalide)"); });
 
@@ -339,7 +344,7 @@ async function main(): Promise<void> {
           // Vision : le bot « voit » la photo (description factuelle injectée dans la conversation).
           // Si le modèle n'accepte pas les images, renvoie null → repli : la photo est transmise à Jacob.
           vision: visionOn
-            ? (image, caption) => describeImage(llm, config.ANTHROPIC_MODEL, image, caption, log)
+            ? (image, caption) => describeImage(visionLlm, config.ANTHROPIC_MODEL, image, caption, log)
             : undefined,
           // La transcription est un coût API : facturée comme les appels LLM.
           onTranscriptionCost: (costCentimes, seconds, model) =>

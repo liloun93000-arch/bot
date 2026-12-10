@@ -9,7 +9,7 @@ import { logDecision, normalizeText, notifyAdmins, type AlertDeps, type Core, ty
 /** Le client demande à appeler / être appelé / joindre Jacob au téléphone. */
 export function isCallRequest(text: string): boolean {
   const t = normalizeText(text);
-  return /\b(appel|appeler|appelle|appelez|rappel|rappeler|telephone|call|facetime|visio|s appeler|on s appelle|joindre jacob|parler a jacob|parler avec jacob|numero de jacob|son numero|ton numero|votre numero)\b/.test(t);
+  return /\b(appel|appeler|appelle|appelez|rappel|rappeler|telephone|call|facetime|visio|s appeler|on s appelle|joindre jacob|parler a jacob|parler avec jacob|numero de jacob|son numero|ton numero|votre numero|humain|un vrai|une vraie personne|quelqu un de reel|personne reelle|jacob en direct)\b/.test(t);
 }
 
 export async function recordPayRequest(

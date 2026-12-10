@@ -162,16 +162,17 @@ describe("TEST 7/8/9/10/11 — question inconnue", () => {
     env.core.close();
   });
 
-  it("le client demande un humain : validation interne de Jacob, aucun numéro, un seul message", async () => {
-    const env = setup([{ text: "ne doit pas être appelé" }]);
+  it("le client demande un humain : l'agent répond (numéro de Jacob autorisé) et une fiche « Veulent payer » (appel) est créée, une seule fois", async () => {
+    // Décision de Jacob (8 décembre 2026) : plus d'alerte ni de message figé, le client reçoit le numéro.
+    const env = setup([{ text: "Écris directement à Jacob sur WhatsApp au +33 7 78 78 37 01." }, { text: "Son numéro : +33 7 78 78 37 01." }]);
     await clientSays(env, "je veux parler à Jacob");
     const msgs = toClient(env);
     expect(msgs).toHaveLength(1);
-    expect(digitsOf(msgs[0]?.text)).not.toContain(digitsOf(String(env.core.settings.get("contact_direct"))).slice(-9));
-    expect(env.wa.sent.some((s) => s.kind === "buttons")).toBe(false);
-    expect(env.core.knowledge.escalations.countOpen()).toBe(1);
+    expect(digitsOf(msgs[0]?.text)).toContain(digitsOf(String(env.core.settings.get("contact_direct"))).slice(-9));
+    expect(env.core.payRequests.list("nouveau")).toHaveLength(1);
+    expect(env.core.payRequests.list("nouveau")[0]?.type).toBe("appel");
     await clientSays(env, "je veux parler à Jacob");
-    expect(toClient(env)).toHaveLength(1);
+    expect(env.core.payRequests.list("nouveau")).toHaveLength(1);
     env.core.close();
   });
 

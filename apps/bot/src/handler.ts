@@ -21,6 +21,7 @@ import type { SalesAgent } from "./agent";
 import { analyzeInbound, type Analysis } from "./brain";
 import { sendNiveau4 } from "./tools";
 import { escalateAndAck } from "./escalation";
+import { recordPayRequest } from "./pay-request";
 import { PACING, replyDelayMs, splitReply } from "./pacing";
 import type { InboundItem } from "./queue";
 
@@ -373,65 +374,32 @@ export function createHandler(deps: HandlerDeps) {
     };
 
     if (analysis.route === "alerte_directe") {
-      const result = await triggerAlert(deps.alertDeps, {
-        waId,
-        motif: analysis.motif,
-        intention: analysis.intent,
-        categorie: analysis.categorie,
-        dernierMessage: lastText.slice(0, 300),
-      });
-      // Le compteur repart à zéro : sinon chaque message suivant re-déclenche
-      // la route alerte et enferme le client dans une boucle d'accusés.
+      // Règle de Jacob (8-9 décembre 2026) : une réclamation n'est PAS une alerte d'office. La plupart
+      // concernent des commandes de marchandise chez des vendeurs tiers (OG Factory…) qui ne regardent pas
+      // Jacob. L'agent applique la règle « Quand prévenir Jacob » et n'alerte (raise_alert) que pour un
+      // problème sur un accès, une formation, un service ou un véhicule électrique vendu par Jacob.
       state.sansProgression = 0;
       core.state.save(state);
-      // Pas de réponse figée (script V9.1, règle 2) : l'alerte est créée, Jacob est prévenu, et c'est
-      // l'agent qui répond au client avec ses propres mots (il sait qu'une alerte est ouverte).
-      logDecision(log, "alert_routed_to_agent", { waId, alertId: result.alertId });
-      core.questions.record({ ...questionDraft, repondue: false, alerteId: result.alertId, issue: "jacob" });
+      logDecision(log, "reclamation_routed_to_agent", { waId });
       const r = await agent.respond(waId, analysis);
       if (r.text) await deliver(r.text, r.coveredMessageId);
-      return;
-    }
-
-    if (analysis.route === "niveau4" && core.settings.get("escalation_mode") !== "question") {
-      // Le client demande Jacob : ALERTE (Jacob reprend la conversation ici), puis l'agent répond
-      // lui-même au client — sans numéro, sans message figé.
-      await triggerAlert(deps.alertDeps, {
-        waId,
-        motif: "le client demande à parler à Jacob",
-        intention: analysis.intent,
-        categorie: analysis.categorie,
-        dernierMessage: lastText.slice(0, 300),
-      });
-      state.sansProgression = 0;
-      core.state.save(state);
-      core.questions.record({ ...questionDraft, repondue: false, issue: "jacob" });
-      const r = await agent.respond(waId, analysis);
-      if (r.text) await deliver(r.text, r.coveredMessageId);
+      core.questions.record({ ...questionDraft, repondue: r.text !== null && !r.alertFired, issue: r.alertFired ? "jacob" : r.text !== null ? "autonome" : undefined });
       return;
     }
 
     if (analysis.route === "niveau4") {
-      // Le client demande un humain : validation interne de Jacob (demande visible dans son espace,
-      // un seul message d'information au client, AUCUN numéro). Le contact n'est donné que dans
-      // le parcours de paiement, géré par l'agent.
-      const out = await escalateAndAck(
-        { core, wa, llm: deps.alertDeps.llm, model: deps.alertDeps.model, log, readMedia: deps.readMedia, alertDeps: deps.alertDeps },
-        { waId, question: analysis.combinedText.slice(0, 500), categorie: analysis.categorie, intention: analysis.intent, state },
-      );
-      if (!out.notified) {
-        await triggerAlert(deps.alertDeps, {
-          waId,
-          motif: "demande d'un humain : Jacob n'a pas pu être joint sur WhatsApp (la demande reste visible au back-office)",
-          intention: analysis.intent,
-          categorie: analysis.categorie,
-          dernierMessage: lastText.slice(0, 300),
-        });
-      }
+      // Règle de Jacob (8 décembre 2026) : un client qui demande Jacob, un humain ou un appel reçoit
+      // directement le numéro de Jacob (donné par l'agent), et Jacob est notifié par la case
+      // « Veulent payer » (type appel). Plus d'alerte ni de message figé « Jacob revient vers toi ».
+      await recordPayRequest(
+        { core, log, alertDeps: deps.alertDeps },
+        { waId, type: "appel", detail: "Le client demande à parler à Jacob", dernierMessage: lastText.slice(0, 300) },
+      ).catch((err) => log.error({ waId, err: String(err) }, "pay_request_niveau4_failed"));
       state.sansProgression = 0;
       core.state.save(state);
-      logDecision(log, "human_request_escalated", { waId, escalationId: out.escalationId, ackSent: out.ackSent });
-      core.questions.record({ ...questionDraft, repondue: false, issue: "jacob" });
+      const r = await agent.respond(waId, analysis);
+      if (r.text) await deliver(r.text, r.coveredMessageId);
+      core.questions.record({ ...questionDraft, repondue: r.text !== null, issue: "jacob" });
       return;
     }
 
@@ -450,7 +418,7 @@ export function createHandler(deps: HandlerDeps) {
     const repondue = result.text !== null && !result.alertFired && !result.niveau4Sent && !result.escalated;
     // Une question restée sans réponse ne doit JAMAIS rester invisible : alerte ouverte → le client est
     // « en alerte » et la conversation reste dans celles que Jacob doit traiter.
-    if (!repondue && !analysis.subjectUnknown && isRealQuestion(lastText) && !core.alerts.hasOpenFor(waId) && !core.knowledge.escalations.openFor(waId)) {
+    if (result.text === null && !result.escalated && !result.niveau4Sent && !analysis.subjectUnknown && isRealQuestion(lastText) && !core.alerts.hasOpenFor(waId) && !core.knowledge.escalations.openFor(waId)) {
       await triggerAlert(deps.alertDeps, {
         waId,
         motif: "question restée sans réponse du bot",

@@ -21,6 +21,8 @@ import {
   ensureRelanceTemplate,
   ensureAlertTemplateV2,
   ALERT_TEMPLATE_V2,
+  ensureAlertTemplateV3,
+  ALERT_TEMPLATE_V3,
   listPhoneNumbers,
   isDirector,
   RELANCE_TEMPLATE_NAME,
@@ -131,12 +133,22 @@ async function main(): Promise<void> {
         const checkV2 = async (): Promise<boolean> => {
           const v2 = await ensureAlertTemplateV2(env, wabaId, process.env.ALERT_DASHBOARD_BASE || "https://www.arbijacob.com");
           log.info(`alert_template_v2 action=${v2.action} detail=${v2.detail.slice(0, 300)}`);
-          if (v2.action !== "approuve") return v2.action === "refuse" || v2.action === "source_introuvable";
-          if (String(core.settings.get("alert_template_name") ?? "") === "gl_alerte_admin") {
+          if (v2.action === "approuve" && String(core.settings.get("alert_template_name") ?? "") === "gl_alerte_admin") {
             core.settings.set("alert_template_name", ALERT_TEMPLATE_V2);
             log.info(`alert_template_corrige gl_alerte_admin -> ${ALERT_TEMPLATE_V2} (bouton vers le tableau de bord actuel)`);
           }
-          return true;
+          // Modèle à deux boutons (« Contacter le client »), demandé par Jacob le 10 décembre 2026.
+          const v3 = await ensureAlertTemplateV3(env, wabaId, process.env.ALERT_DASHBOARD_BASE || "https://www.arbijacob.com");
+          log.info(`alert_template_v3 action=${v3.action} detail=${v3.detail.slice(0, 300)}`);
+          if (v3.action === "approuve") {
+            const cur = String(core.settings.get("alert_template_name") ?? "");
+            if (cur === "gl_alerte_admin" || cur === ALERT_TEMPLATE_V2) {
+              core.settings.set("alert_template_name", ALERT_TEMPLATE_V3);
+              log.info(`alert_template_corrige ${cur} -> ${ALERT_TEMPLATE_V3} (bouton « Contacter le client »)`);
+            }
+            return true;
+          }
+          return v3.action === "refuse" || v3.action === "source_introuvable";
         };
         // Meta valide en quelques minutes à quelques heures : on revérifie toutes les 30 min jusqu'à la décision.
         if (!(await checkV2())) {

@@ -24,7 +24,7 @@ export async function recordPayRequest(
   }
   const contact = core.contacts.get(p.waId);
   const clientLabel = contact?.nom ? `${contact.nom} (+${p.waId})` : `+${p.waId}`;
-  const titre = p.type === "appel" ? "📞 VEUT UN APPEL" : "💶 VEUT PAYER";
+  const titre = p.type === "appel" ? "📞 APPEL" : "💶 VENTE";
   const offre = p.offre?.trim() || core.state.get(p.waId).serviceEnCours || "offre non précisée";
   try {
     const channels = await notifyAdmins(deps.alertDeps, {
@@ -32,8 +32,11 @@ export async function recordPayRequest(
       clientLabel,
       categorie: titre,
       intention: offre,
-      resume: `${titre} — ${offre}${p.detail ? ` — ${p.detail}` : ""}. Le bot lui a donné ton numéro : il va t'écrire ou t'appeler.`,
-      motif: p.type === "appel" ? "Le client demande un appel avec toi" : "Le client veut payer",
+      resume:
+        p.type === "appel"
+          ? `Pourquoi : ${p.detail?.trim() || "il veut te parler"} (${offre}). À faire : contacte-le, le bot lui a dit que tu l'appelles ou lui écris sur son WhatsApp.`
+          : `Pourquoi : ${p.detail?.trim() || `il veut payer ${offre}`}. À faire : contacte-le pour finaliser le paiement (PayPal, virement ou lien de la boutique).`,
+      motif: p.type === "appel" ? "Client chaud : il veut te parler" : "Vente : le client veut payer",
       dernierMessage: p.dernierMessage,
       logRef: `pay-${r.id}`,
     });

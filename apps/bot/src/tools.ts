@@ -200,13 +200,13 @@ const offtopicSchema = z.object({ motif: z.string().optional() });
 export const payRequestTool: Anthropic.Messages.Tool = {
   name: "client_pret_a_payer",
   description:
-    "À appeler DÈS QUE (1) le client dit clairement qu'il veut acheter ou payer (« je prends », « je veux l'accès », « comment je paye », « envoie un RIB »), type = paiement ; ou (2) le client demande un appel ou à parler à Jacob au téléphone, type = appel. Crée une fiche « Veulent payer » dans le tableau de bord de Jacob et le notifie sur WhatsApp. Ce n'est PAS une alerte : tu continues la conversation normalement, et dans la même réponse tu donnes au client l'étape de paiement (règle « Paiement ») ou, pour un appel, le numéro de Jacob avec le lien direct. Une seule fois par demande.",
+    "À appeler DÈS QUE (1) le client dit clairement qu'il veut acheter ou payer (« je prends », « je veux l'accès », « comment je paye », « envoie un RIB »), type = paiement ; ou (2) le client demande un appel ou à parler à Jacob au téléphone, type = appel. Crée une fiche « Veulent payer » dans le tableau de bord de Jacob et le notifie sur WhatsApp. Jacob reçoit une notification WhatsApp avec un bouton pour contacter le client lui-même. Ce n'est PAS une alerte : tu continues la conversation normalement ; dans la même réponse, tu donnes le lien de la boutique si l'offre s'y paie par carte, sinon tu dis au client que Jacob le contacte directement sur son WhatsApp. Ne donne jamais le numéro de Jacob. Une seule fois par demande.",
   input_schema: {
     type: "object",
     properties: {
       type: { type: "string", enum: ["paiement", "appel"] },
       offre: { type: "string", description: "L'offre exacte (ex. « Accès fournisseur Apple 250 € », « LLC New Mexico Prestige »)" },
-      detail: { type: "string", description: "Précision utile pour Jacob en une phrase (moyen de paiement voulu, créneau d'appel, quantité…)" },
+      detail: { type: "string", description: "POURQUOI Jacob doit contacter ce client, en une phrase courte et claire (ex. « veut payer l'accès Apple par virement », « veut un appel pour sa LLC, dispo après 18 h »)" },
     },
     required: ["type"],
   },
@@ -382,6 +382,7 @@ export async function executeTool(
         intention: ctx.state.lastIntent ?? "",
         categorie,
         dernierMessage: ctx.lastClientMessage,
+        nature: "🛠 SAV",
       });
       if (result.skipped) {
         logDecision(log, "alert_refused_by_guard", { waId, raison: result.skipped });
@@ -390,7 +391,7 @@ export async function executeTool(
       ctx.flags.alertFired = true;
       return result.deduped
         ? "Une alerte est déjà ouverte pour ce client : Jacob est prévenu. Ne répète pas l'annonce ; réponds simplement à ce que le client vient de dire (s'il dit juste merci / ok, une réponse très courte suffit). Jamais son numéro."
-        : "Alerte envoyée à Jacob. Dis au client EN UNE SEULE PHRASE que Jacob a été prévenu et reviendra vers lui rapidement, sans numéro ni détail.";
+        : "Alerte envoyée à Jacob, avec un bouton pour contacter le client. Dis au client EN UNE SEULE PHRASE que Jacob est prévenu et va le contacter directement sur son WhatsApp, sans numéro ni détail.";
     }
 
     case "consulter_connaissances": {
@@ -423,8 +424,9 @@ export async function executeTool(
       const contact = core.settings.get("contact_direct");
       const suite =
         parsed.data.type === "appel"
-          ? `Donne-lui maintenant le numéro de Jacob pour l'appel : ${contact} (lien direct : https://wa.me/33778783701), en lui disant de lui écrire sur WhatsApp avec le sujet de l'appel.`
-          : "Applique maintenant la règle « Paiement » dans ta réponse (lien de la boutique ou numéro de Jacob selon l'offre).";
+          ? "Dis au client que Jacob va le contacter directement sur ce numéro WhatsApp. Ne donne PAS le numéro de Jacob."
+          : "Applique maintenant la règle « Paiement » : lien de la boutique pour payer par carte ; pour PayPal, virement ou une offre hors boutique, Jacob le contacte directement sur ce numéro WhatsApp. Ne donne PAS le numéro de Jacob.";
+      void contact;
       return `${out.created ? "Fiche « Veulent payer » créée, Jacob est notifié." : "Fiche déjà ouverte pour ce client, Jacob est déjà notifié."} Ne dis PAS au client que Jacob va revenir vers lui. ${suite}`;
     }
 

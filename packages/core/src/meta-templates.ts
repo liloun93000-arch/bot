@@ -254,3 +254,45 @@ export async function ensureAlertTemplateV2(e: MetaEnv, wabaId: string, dashboar
     return { action: "echec", detail: err instanceof Error ? err.message : String(err) };
   }
 }
+
+/** Modèle d'alerte à DEUX boutons : « Ouvrir la conversation » (tableau de bord) + « Contacter le client » (wa.me). */
+export const ALERT_TEMPLATE_V3 = "gl_alerte_admin_v3";
+
+export async function ensureAlertTemplateV3(e: MetaEnv, wabaId: string, dashboardBase: string): Promise<AlertTemplateOutcome> {
+  try {
+    const baseUrl = dashboardBase.replace(/\/+$/, "");
+    const mine = await getJson(e, `/${wabaId}/message_templates?name=${ALERT_TEMPLATE_V3}&fields=name,status,language&limit=20`);
+    const existing = ((mine.json?.data ?? []) as Array<{ name?: string; status?: string }>).find((t) => t.name === ALERT_TEMPLATE_V3);
+    if (existing) {
+      const st = String(existing.status ?? "");
+      if (st === "APPROVED") return { action: "approuve", detail: `${ALERT_TEMPLATE_V3} approuvé` };
+      if (st === "PENDING" || st === "IN_APPEAL") return { action: "en_attente", detail: `${ALERT_TEMPLATE_V3} en attente chez Meta` };
+      return { action: "refuse", detail: `${ALERT_TEMPLATE_V3} statut ${st}` };
+    }
+    const src = await getJson(e, `/${wabaId}/message_templates?name=gl_alerte_admin&fields=name,status,language,category,components&limit=20`);
+    const tpl = ((src.json?.data ?? []) as Array<Record<string, any>>).find((t) => t.name === "gl_alerte_admin" && t.status === "APPROVED");
+    if (!tpl) return { action: "source_introuvable", detail: "gl_alerte_admin introuvable ou non approuvé" };
+    const components = (tpl.components as Array<Record<string, any>>)
+      .filter((c) => c.type !== "BUTTONS")
+      .concat([
+        {
+          type: "BUTTONS",
+          buttons: [
+            { type: "URL", text: "Ouvrir la conversation", url: `${baseUrl}/admin/conversations/{{1}}`, example: [`${baseUrl}/admin/conversations/33600000000`] },
+            { type: "URL", text: "Contacter le client", url: "https://wa.me/{{1}}", example: ["https://wa.me/33600000000"] },
+          ],
+        },
+      ]);
+    const r = await fetch(`${base(e)}/${wabaId}/message_templates`, {
+      method: "POST",
+      headers: { ...auth(e), "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(T),
+      body: JSON.stringify({ name: ALERT_TEMPLATE_V3, language: tpl.language, category: tpl.category ?? "UTILITY", components }),
+    });
+    const json = (await r.json().catch(() => ({}))) as { status?: string; error?: { message?: string; error_user_msg?: string } };
+    if (!r.ok) return { action: "refuse", detail: json.error?.error_user_msg || json.error?.message || `HTTP ${r.status}` };
+    return { action: "soumis", detail: `${ALERT_TEMPLATE_V3} soumis (statut ${json.status ?? "PENDING"})` };
+  } catch (err) {
+    return { action: "echec", detail: err instanceof Error ? err.message : String(err) };
+  }
+}

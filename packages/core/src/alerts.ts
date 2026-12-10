@@ -1,3 +1,4 @@
+import { ALERT_TEMPLATE_V3 } from "./meta-templates";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AdminNumber, Core } from "./db";
 import { NO_BLOCKAGE_RE, PROTECTED_MOTIF_RE, STALL_MOTIF_RE } from "./alerts-audit";
@@ -16,6 +17,8 @@ export interface AlertInput {
   dernierMessage: string;
   /** Demande EXPLICITE du client (bouton 🔔, « je veux parler à Jacob ») : jamais filtrée par le garde-fou. */
   explicite?: boolean;
+  /** Nature lisible pour Jacob en tête de notification : « 🛠 SAV », « 💶 VENTE », « 📞 APPEL »… */
+  nature?: string;
 }
 
 export type AlertSkipReason = "sujet_inconnu" | "echanges_sans_progression" | "doublon" | "aucun_blocage" | "ogf";
@@ -56,6 +59,7 @@ export function formatAlertText(input: {
   return `🔔 NOUVELLE ALERTE — ARBI JACOB
 
 Client : ${input.clientLabel}
+👉 Contacter le client : https://wa.me/${input.waId}
 Catégorie : ${input.categorie}
 Intention : ${input.intention || "—"}
 
@@ -129,6 +133,22 @@ export function precheckAlert(core: Core, input: AlertInput, now = Date.now()): 
   return null;
 }
 
+
+/**
+ * Résumé ULTRA court pour la notification WhatsApp de Jacob (demande du 10 décembre 2026) : pourquoi le
+ * client est là et ce que Jacob doit faire, en deux lignes. Le résumé complet reste au tableau de bord.
+ */
+export function briefForJacob(resume: string, motif: string): string {
+  const pick = (label: RegExp): string => {
+    const m = resume.match(label);
+    return m ? m[1]!.replace(/\s+/g, " ").trim().replace(/[.;]\s*$/, "") : "";
+  };
+  const demande = pick(/Demande\s*:\s*([^\n]+)/i);
+  const aFaire = pick(/[ÀA] faire\s*:\s*([^\n]+)/i);
+  const pourquoi = (demande || motif || resume).slice(0, 220);
+  return aFaire ? `Pourquoi : ${pourquoi}. À faire : ${aFaire.slice(0, 200)}.` : `Pourquoi : ${pourquoi}.`;
+}
+
 /**
  * Déclenche une alerte : enregistrement, résumé automatique, notification
  * WhatsApp admin (template → texte libre → e-mail), bascule en attente.
@@ -181,9 +201,9 @@ export async function triggerAlert(
   const channels = await notifyAdmins(deps, {
     waId: input.waId,
     clientLabel,
-    categorie: input.categorie,
+    categorie: input.nature ? `${input.nature} · ${input.categorie}` : input.categorie,
     intention: input.intention,
-    resume,
+    resume: briefForJacob(resume, input.motif),
     motif: input.motif,
     dernierMessage: input.dernierMessage,
     logRef: alertId,
@@ -204,7 +224,7 @@ export async function notifyAdmins(
 ): Promise<string[]> {
   const { core, log } = deps;
   const dashboardUrl = core.settings.get("dashboard_url");
-  const templateName = core.settings.get("alert_template_name");
+  const templateName: string = String(core.settings.get("alert_template_name"));
   const fullText = formatAlertText({
     clientLabel: n.clientLabel,
     categorie: n.categorie,
@@ -236,7 +256,9 @@ export async function notifyAdmins(
       100,
       1024 - TEMPLATE_BODY_FIXED - (p1.length + p2.length + p3.length + p5.length + p6.length),
     );
-    const p4 = flattenTemplateParam(n.resume, Math.min(550, resumeBudget));
+    // Tant que le modèle à deux boutons n'est pas validé, le lien pour écrire au client est dans le texte.
+    const contactLine = templateName === ALERT_TEMPLATE_V3 ? "" : ` 👉 Contacter le client : https://wa.me/${n.waId}`;
+    const p4 = flattenTemplateParam(`${n.resume}${contactLine}`, Math.min(550, resumeBudget));
     const templateLang = core.settings.get("alert_template_lang");
     const templateResult = await deps.wa.sendTemplate(adminWaId, templateName, templateLang, [
       {
@@ -256,6 +278,10 @@ export async function notifyAdmins(
         index: "0",
         parameters: [{ type: "text", text: n.waId }],
       },
+      // Modèle v3 : second bouton « Contacter le client » (https://wa.me/{{1}}).
+      ...(templateName === ALERT_TEMPLATE_V3
+        ? [{ type: "button" as const, sub_type: "url" as const, index: "1", parameters: [{ type: "text" as const, text: n.waId }] }]
+        : []),
     ]);
     if (templateResult.sent) {
       channels.push(`template:${adminWaId}`);

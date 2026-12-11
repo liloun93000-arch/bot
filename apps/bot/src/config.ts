@@ -51,7 +51,7 @@ const envSchema = z.object({
   OPENAI_API_KEY: z.string().default(""),
   OPENAI_MODEL: z.string().default("gpt-5.6-terra"),
   OPENAI_BASE_URL: z.string().default(""),
-  OPENAI_REASONING_EFFORT: z.string().default(""),
+  OPENAI_REASONING_EFFORT: z.string().default("none"),
   LLM_PROVIDER: z.string().default(""),
 });
 

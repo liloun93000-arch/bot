@@ -389,6 +389,10 @@ async function main(): Promise<void> {
   mon.setOnRecharge(() => {
     void answerUnanswered({ core, push: (waId, item) => queue.push(waId, item), isDirector: (waId) => isDirector(core, waId), log: { info: (m) => log.info(m) } }).catch(() => undefined);
   });
+  // Après un redémarrage sur OpenAI : on rattrape les clients restés sans réponse (déduplication par catchup:<id>).
+  if (config.OPENAI_API_KEY && (config.LLM_PROVIDER.toLowerCase() === "openai" || (core.sqlite.prepare(`SELECT value FROM monitor_state WHERE key = 'llm_provider_actif'`).get() as { value: string } | undefined)?.value === "openai")) {
+    setTimeout(() => void answerUnanswered({ core, push: (waId, item) => queue.push(waId, item), isDirector: (waId) => isDirector(core, waId), log: { info: (m) => log.info(m) } }).catch(() => undefined), 90_000);
+  }
   const monitorTimer = setInterval(() => void mon.tick(), 5 * 60 * 1000);
   monitorTimer.unref?.();
   setTimeout(() => void mon.tick(), 45_000);

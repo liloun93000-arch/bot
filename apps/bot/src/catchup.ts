@@ -37,9 +37,9 @@ export async function answerUnanswered(deps: CatchupDeps): Promise<{ relances: n
 
   for (const r of rows) {
     const c = core.contacts.get(r.waId);
-    if (!c || c.optOut || c.modeHumain || deps.isDirector(r.waId)) { out.ignores++; continue; }
+    if (!c || c.optOut || c.modeHumain || deps.isDirector(r.waId)) { out.ignores++; deps.log.info(`catchup_detail wa=${r.waId} decision=exclu motif=${!c ? "inconnu" : c.optOut ? "desinscrit" : c.modeHumain ? "mode_humain" : "directeur"} depuis=${new Date(r.ts).toISOString()}`); continue; }
     if (now - r.ts > WINDOW_MS && !deps.includeClosedWindow) { out.horsFenetre++; continue; }
-    if (!core.sends.claim(`catchup:${r.id}`)) { out.ignores++; continue; }
+    if (!core.sends.claim(`catchup:${r.id}`)) { out.ignores++; deps.log.info(`catchup_detail wa=${r.waId} decision=deja_tente depuis=${new Date(r.ts).toISOString()}`); continue; }
     // Tous les messages clients arrivés depuis la dernière réponse, dans l'ordre.
     const texts = core.sqlite
       .prepare(
@@ -50,6 +50,7 @@ export async function answerUnanswered(deps: CatchupDeps): Promise<{ relances: n
       .all(r.waId, r.waId) as Array<{ contenu: string }>;
     const text = texts.map((t) => t.contenu).join("\n").trim();
     if (!text) { out.ignores++; continue; }
+    deps.log.info(`catchup_detail wa=${r.waId} nom=${(c.nom ?? "").slice(0, 30)} decision=relance fenetre=${now - r.ts > WINDOW_MS ? "fermee" : "ouverte"} depuis=${new Date(r.ts).toISOString()} texte=${text.replace(/\s+/g, " ").slice(0, 80)}`);
     deps.push(r.waId, { text, ...(c.nom ? { profileName: c.nom } : {}) });
     out.relances++;
     await sleep(deps.pauseMs ?? 4000);

@@ -401,7 +401,9 @@ async function main(): Promise<void> {
       for (const k of ["kimi_", "solde_kimi", "traitement"]) void mon.monitor.resolve(k, () => 0, "Jacob répond maintenant avec OpenAI").catch(() => undefined);
     }, 60_000);
     setTimeout(() => {
-      if (!core.sends.claim("catchup-complet-2026-12-11")) return;
+      if (!core.sends.claim("catchup-complet-2026-12-11b")) return;
+      // Les tentatives du 10 et du 11 ont échoué (erreur OpenAI) mais ont posé leur verrou : on les libère une fois.
+      core.sqlite.prepare(`DELETE FROM outbound_dedupe WHERE key LIKE 'catchup:%'`).run();
       void answerUnanswered({ core, push: (waId, item) => queue.push(waId, item), isDirector: (waId) => isDirector(core, waId), log: { info: (m) => log.info(m) }, includeClosedWindow: true }).catch(() => undefined);
     }, 90_000);
   }

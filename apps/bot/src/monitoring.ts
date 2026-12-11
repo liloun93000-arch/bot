@@ -8,6 +8,8 @@ export interface MonitoringConfig {
   tontonChatId: string;
   apiKey: string;
   baseUrl: string;
+  /** Vrai quand le bot répond avec OpenAI : le solde Kimi n'est plus surveillé. */
+  skipKimiBalance?: boolean;
 }
 
 const isAbort = (e: unknown): boolean => {
@@ -165,8 +167,8 @@ export function setupMonitoring(core: Core, cfg: MonitoringConfig, log: Logger) 
     /** Contrôle toutes les 5 min. Aucun appel Kimi payant : le solde se lit sur l'API de facturation. */
     async tick(): Promise<void> {
       try {
-        // 1. Solde Kimi (lecture gratuite).
-        try {
+        // 1. Solde Kimi (lecture gratuite) — inutile quand le bot tourne sur OpenAI.
+        if (!cfg.skipKimiBalance) try {
           const before = lastKimiSnap(core);
           const snap = await fetchKimiBalance(cfg.apiKey, cfg.baseUrl);
           saveKimiSnap(core, snap);

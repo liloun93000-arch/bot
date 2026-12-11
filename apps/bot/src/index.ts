@@ -72,9 +72,14 @@ async function main(): Promise<void> {
   patchAppleNoMoq(core, log);
 
   // Responsable informatique : détection des pannes réelles + alertes Telegram (aucun appel à Kimi).
+  const onOpenAi = ((): boolean => {
+    if (!config.OPENAI_API_KEY) return false;
+    if (config.LLM_PROVIDER.toLowerCase() === "openai") return true;
+    try { return (core.sqlite.prepare(`SELECT value FROM monitor_state WHERE key = 'llm_provider_actif'`).get() as { value: string } | undefined)?.value === "openai"; } catch { return false; }
+  })();
   const mon = setupMonitoring(
     core,
-    { tontonBotToken: config.TONTON_TG_BOT_TOKEN, tontonChatId: config.TONTON_TG_CHAT_ID, apiKey: config.ANTHROPIC_API_KEY, baseUrl: config.ANTHROPIC_BASE_URL },
+    { skipKimiBalance: onOpenAi, tontonBotToken: config.TONTON_TG_BOT_TOKEN, tontonChatId: config.TONTON_TG_CHAT_ID, apiKey: config.ANTHROPIC_API_KEY, baseUrl: config.ANTHROPIC_BASE_URL },
     log,
   );
   mon.installProcessGuards();
@@ -383,15 +388,22 @@ async function main(): Promise<void> {
       if (!r.ok) log.warn({ err: r.error }, "kimi_balance_failed");
     });
   };
-  kimiTick();
-  const kimiTimer = setInterval(kimiTick, 10 * 60 * 1000);
+  if (!onOpenAi) kimiTick();
+  const kimiTimer = setInterval(() => { if (!onOpenAi) kimiTick(); }, 10 * 60 * 1000);
   // Surveillance technique toutes les 5 min (gratuite : aucun appel IA).
   mon.setOnRecharge(() => {
     void answerUnanswered({ core, push: (waId, item) => queue.push(waId, item), isDirector: (waId) => isDirector(core, waId), log: { info: (m) => log.info(m) } }).catch(() => undefined);
   });
-  // Après un redémarrage sur OpenAI : on rattrape les clients restés sans réponse (déduplication par catchup:<id>).
-  if (config.OPENAI_API_KEY && (config.LLM_PROVIDER.toLowerCase() === "openai" || (core.sqlite.prepare(`SELECT value FROM monitor_state WHERE key = 'llm_provider_actif'`).get() as { value: string } | undefined)?.value === "openai")) {
-    setTimeout(() => void answerUnanswered({ core, push: (waId, item) => queue.push(waId, item), isDirector: (waId) => isDirector(core, waId), log: { info: (m) => log.info(m) } }).catch(() => undefined), 90_000);
+  // Sur OpenAI : plus de surveillance du solde Kimi (on ne s'en sert plus), les anciens incidents Kimi sont clos,
+  // et les clients restés sans réponse sont rattrapés une seule fois (fenêtre fermée → relance par modèle).
+  if (onOpenAi) {
+    setTimeout(() => {
+      for (const k of ["kimi_", "solde_kimi", "traitement"]) void mon.monitor.resolve(k, () => 0, "Jacob répond maintenant avec OpenAI").catch(() => undefined);
+    }, 60_000);
+    setTimeout(() => {
+      if (!core.sends.claim("catchup-complet-2026-12-11")) return;
+      void answerUnanswered({ core, push: (waId, item) => queue.push(waId, item), isDirector: (waId) => isDirector(core, waId), log: { info: (m) => log.info(m) }, includeClosedWindow: true }).catch(() => undefined);
+    }, 90_000);
   }
   const monitorTimer = setInterval(() => void mon.tick(), 5 * 60 * 1000);
   monitorTimer.unref?.();

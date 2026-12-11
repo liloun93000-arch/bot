@@ -14,6 +14,8 @@ export interface CatchupDeps {
   log: { info: (msg: string) => void };
   now?: number;
   pauseMs?: number;
+  /** Inclut les clients dont la fenêtre 24 h est fermée : la réponse est générée, WhatsApp la refuse (131047) et la relance par modèle la renvoie. */
+  includeClosedWindow?: boolean;
 }
 
 const WINDOW_MS = 24 * 3600_000 - 10 * 60_000;
@@ -36,7 +38,7 @@ export async function answerUnanswered(deps: CatchupDeps): Promise<{ relances: n
   for (const r of rows) {
     const c = core.contacts.get(r.waId);
     if (!c || c.optOut || c.modeHumain || deps.isDirector(r.waId)) { out.ignores++; continue; }
-    if (now - r.ts > WINDOW_MS) { out.horsFenetre++; continue; }
+    if (now - r.ts > WINDOW_MS && !deps.includeClosedWindow) { out.horsFenetre++; continue; }
     if (!core.sends.claim(`catchup:${r.id}`)) { out.ignores++; continue; }
     // Tous les messages clients arrivés depuis la dernière réponse, dans l'ordre.
     const texts = core.sqlite

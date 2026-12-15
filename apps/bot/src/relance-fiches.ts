@@ -35,6 +35,8 @@ const SYSTEM =
   "Il apporte une prochaine étape concrète et se termine par UNE question simple qui appelle un oui. " +
   "Si son offre est en vente sur la boutique, propose-lui de la prendre tout de suite par carte avec le lien de la fiche (Apple https://chinacces.com/products/fournisseur-apple · Sur-Ron https://chinacces.com/products/fournisseur-surron · DJI https://chinacces.com/products/fournisseur-drone-dji · Bijoux 18K https://chinacces.com/products/fournisseur-bijoux-18k · Volants https://chinacces.com/products/fournisseur-volants · NFC https://chinacces.com/products/fournisseur-nfc · Transporteur https://chinacces.com/products/transporteur-chine-europe · Shopper Pro https://chinacces.com/products/shopper-pro · Vinted Pro https://chinacces.com/products/vinted-pro · Trafic Pro https://chinacces.com/products/trafic-pro · Formation China Access https://chinacces.com/products/formation-china-access · agents ou pack : https://chinacces.com/collections/all), ou que Jacob le contacte directement s'il préfère payer par virement ou PayPal. " +
   "Pour une offre hors boutique (LLC, société, offres personnelles de Jacob, location), propose que Jacob le contacte directement pour lancer son projet. " +
+  "Repères pour orienter : un article de marque pour soi, à l'unité → OG Factory (vendeur indépendant, pas nous) ; à revendre → l'agent de la catégorie : Maye (maroquinerie, sacs, sneakers de luxe, ceintures, accessoires de luxe), Zyra (vêtements dont CP Company et Stone Island, doudounes, maillots, casquettes, lunettes, montres), Cheng (sneakers et baskets de sport) ; luxe 100 % authentique → Shopper Pro ; iPhone et Apple → fournisseur Apple ; motos électriques → Sur-Ron ; apprendre à importer de Chine → Formation China Access. " +
+  "Si le dernier message du client est resté SANS RÉPONSE (indiqué dans la demande), commence par t'excuser en quelques mots pour le retard, réponds vraiment à ce dernier message, puis donne la prochaine étape. Si ce dernier message ne demande rien (merci, ok, au revoir), réponds PERDU s'il n'y a aucun projet, sinon relance normalement. " +
   "Pour le fournisseur Apple uniquement, tu peux dire qu'il ne reste que très peu de places avant que l'offre disparaisse : c'est vrai. " +
   "INTERDIT : inventer un prix, une remise, un cadeau, une promesse ; donner le numéro de Jacob ; dire « je reviens vers toi suite à notre échange » ; culpabiliser ; parler d'un produit qu'on n'a pas. " +
   "Réponds uniquement avec la ligne, sans guillemets.";
@@ -60,14 +62,14 @@ export function parseDecision(raw: string): Decision {
   return { kind: "relance", text };
 }
 
-async function decide(deps: RelanceFichesDeps, waId: string, offres: string[]): Promise<Decision> {
+async function decide(deps: RelanceFichesDeps, waId: string, offres: string[], sansReponse = false): Promise<Decision> {
   const { core, llm, model } = deps;
   const hist = core.messages.history(waId, 40) as Array<{ role: string; contenu?: string; content?: string }>;
   const lines = hist
     .map((m) => `${m.role === "user" ? "Client" : m.role === "human" ? "Jacob" : "Bot"} : ${String(m.contenu ?? m.content ?? "").slice(0, 600)}`)
     .join("\n");
   const nom = (core.contacts.get(waId)?.nom ?? "").trim().split(/\s+/)[0] ?? "";
-  const user = `Prénom : ${nom && !/^\d/.test(nom) ? nom : "(inconnu)"}\nIntérêt noté : ${offres.join(" ; ") || "—"}\n\nConversation (du plus ancien au plus récent) :\n${lines}`;
+  const user = `Prénom : ${nom && !/^\d/.test(nom) ? nom : "(inconnu)"}\nIntérêt noté : ${offres.join(" ; ") || "—"}${sansReponse ? "\nATTENTION : le dernier message du client est resté SANS RÉPONSE (panne du bot)." : ""}\n\nConversation (du plus ancien au plus récent) :\n${lines}`;
   const r = await llm.messages.create({ model, max_tokens: REASONING_HEADROOM + 400, system: SYSTEM, messages: [{ role: "user", content: user }] });
   const raw = r.content.filter((b): b is Anthropic.Messages.TextBlock => b.type === "text").map((b) => b.text).join(" ");
   return parseDecision(raw);
@@ -90,6 +92,18 @@ export async function relanceFichesTick(deps: RelanceFichesDeps, now: number = D
       arr.push({ id: l.id, offre: l.offre, statut: l.statut });
       byClient.set(l.waId, arr);
     }
+    // Clients dont le dernier message est resté sans réponse depuis le 25 novembre (panne du 9 au 11 décembre…),
+    // même sans fiche : ils sont traités de la même façon.
+    const sansReponse = new Set(
+      (core.sqlite
+        .prepare(
+          `SELECT m.wa_id AS waId FROM messages m
+            WHERE m.id = (SELECT MAX(id) FROM messages WHERE wa_id = m.wa_id)
+              AND m.role = 'user' AND m.ts >= ?`,
+        )
+        .all(Date.parse("2026-11-25T00:00:00Z")) as Array<{ waId: string }>).map((r) => r.waId),
+    );
+    for (const w of sansReponse) if (!byClient.has(w)) byClient.set(w, []);
     const template = String(core.settings.get("relance_template_name") ?? "").trim();
     let traites = 0;
     for (const [waId, fiches] of byClient) {
@@ -103,7 +117,7 @@ export async function relanceFichesTick(deps: RelanceFichesDeps, now: number = D
         if (core.sends.claim(key)) { setStatut("perdu"); log.info({ waId, decision: "perdu", motif: "numéro de Jacob" }, "relance_fiche"); }
         continue;
       }
-      if (fiches.every((f) => f.statut === "gagne" || f.statut === "perdu")) { core.sends.claim(key); continue; }
+      if (fiches.length > 0 && fiches.every((f) => f.statut === "gagne" || f.statut === "perdu")) { core.sends.claim(key); continue; }
       if (!contact || contact.optOut) { if (core.sends.claim(key)) log.info({ waId, decision: "ignore", motif: "désinscrit ou inconnu" }, "relance_fiche"); continue; }
       const last = core.sqlite.prepare(`SELECT role, ts FROM messages WHERE wa_id = ? ORDER BY id DESC LIMIT 1`).get(waId) as { role: string; ts: number } | undefined;
       // Conversation active dans les dernières 24 h : le bot (ou Jacob) y répond déjà ; on repassera plus tard.
@@ -112,7 +126,7 @@ export async function relanceFichesTick(deps: RelanceFichesDeps, now: number = D
       traites++;
       let d: Decision;
       try {
-        d = await decide(deps, waId, [...new Set(fiches.map((f) => f.offre))]);
+        d = await decide(deps, waId, [...new Set(fiches.map((f) => f.offre))], sansReponse.has(waId));
       } catch (err) {
         log.error({ waId, err: String(err) }, "relance_fiche_ia_echec");
         continue;

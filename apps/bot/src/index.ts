@@ -22,6 +22,7 @@ import {
   ensureAlertTemplateV2,
   ALERT_TEMPLATE_V2,
   ensureAlertTemplateV3,
+  notifyAdmins,
   ALERT_TEMPLATE_V3,
   listPhoneNumbers,
   isDirector,
@@ -299,12 +300,56 @@ async function main(): Promise<void> {
     // Rythme humain (script V9.1) : indicateur « en train d'écrire » + délai proportionnel.
     pace: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   });
+  // Panne de réponse (décision de Jacob, 15 décembre 2026 : « règle pourquoi il ne répond pas ») :
+  // 1) on retente UNE fois après 3 min (le secours OpenAI / Kimi a pu basculer entre-temps) ;
+  // 2) si ça échoue encore, Jacob est prévenu tout de suite sur WhatsApp, avec le bouton pour contacter le client.
+  const onReplyFailure = async (waId: string, err: unknown): Promise<void> => {
+    try {
+      const last = core.sqlite
+        .prepare(`SELECT id, contenu FROM messages WHERE wa_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1`)
+        .get(waId) as { id: number; contenu: string } | undefined;
+      if (!last) return;
+      if (core.sends.claim(`reply-retry:${last.id}`)) {
+        setTimeout(() => {
+          const answered = core.sqlite
+            .prepare(`SELECT 1 FROM messages WHERE wa_id = ? AND id > ? AND role <> 'user' LIMIT 1`)
+            .get(waId, last.id);
+          if (answered) return;
+          const texts = core.sqlite
+            .prepare(
+              `SELECT contenu FROM messages WHERE wa_id = ? AND role = 'user'
+                 AND id > COALESCE((SELECT MAX(id) FROM messages WHERE wa_id = ? AND role <> 'user'), 0) ORDER BY id`,
+            )
+            .all(waId, waId) as Array<{ contenu: string }>;
+          const text = texts.map((t) => t.contenu).join("\n").trim();
+          if (text) queue.push(waId, { text });
+        }, 3 * 60_000).unref?.();
+        return;
+      }
+      // Deuxième échec pour le même message : Jacob est prévenu (au plus une notification par client et par message).
+      if (!core.sends.claim(`reply-failed-notify:${last.id}`)) return;
+      const contact = core.contacts.get(waId);
+      await notifyAdmins(alertDeps, {
+        waId,
+        clientLabel: contact?.nom ? `${contact.nom} (+${waId})` : `+${waId}`,
+        categorie: "🚨 PANNE BOT",
+        intention: "réponse impossible",
+        resume: `Pourquoi : le bot n'arrive pas à répondre à ce client (erreur technique : ${String((err as Error)?.message ?? err).slice(0, 120)}). À faire : réponds-lui toi-même et préviens Lilou.`,
+        motif: "Le bot n'a pas pu répondre",
+        dernierMessage: last.contenu.slice(0, 200),
+        logRef: `panne-${last.id}`,
+      });
+    } catch (e) {
+      log.error({ waId, err: String(e) }, "reply_failure_handler_failed");
+    }
+  };
   const queue = new DebounceQueue(
     config.DEBOUNCE_MS,
     handler,
     (err, waId) => {
       mon.onBatchError(err, waId);
       log.error({ waId, err: String(err) }, `batch_processing_error wa=${waId} err=${String(err).slice(0, 400)} stack=${String((err as Error)?.stack ?? "").split("\n").slice(1, 4).join(" | ").slice(0, 400)}`);
+      void onReplyFailure(waId, err);
     },
     // Un message qui arrive pendant que le bot rédige rend sa réponse
     // obsolète : on coupe, et la reprise repart avec le fil complet.

@@ -48,6 +48,7 @@ import { DebounceQueue } from "./queue";
 import { buildServer } from "./server";
 import { createSophia } from "./sophia";
 import { createOpenAiCreate, installFailover } from "./openai-shim";
+import { transcribeSelftest } from "./transcribe-selftest";
 import { readFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
 
@@ -453,6 +454,7 @@ async function main(): Promise<void> {
       void answerUnanswered({ core, push: (waId, item) => queue.push(waId, item), isDirector: (waId) => isDirector(core, waId), log: { info: (m) => log.info(m) }, includeClosedWindow: true }).catch(() => undefined);
     }, 90_000);
   }
+  setTimeout(() => void transcribeSelftest({ apiUrl: config.TRANSCRIBE_API_URL, apiKey: config.TRANSCRIBE_API_KEY, model: config.TRANSCRIBE_MODEL }, { info: (m) => log.info(m) }), 120_000);
   const monitorTimer = setInterval(() => void mon.tick(), 5 * 60 * 1000);
   monitorTimer.unref?.();
   setTimeout(() => void mon.tick(), 45_000);

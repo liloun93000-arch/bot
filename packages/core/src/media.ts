@@ -264,7 +264,7 @@ export async function transcribeAudio(
     const seconds = body.duration ?? Math.max(1, Math.round(media.buffer.byteLength / 12_000));
     return { text, seconds };
   } catch (err) {
-    log.error({ err: String(err) }, "transcription_failed");
+    log.error({ err: String(err) }, `transcription_failed ${String(err).replace(/\s+/g, " ").slice(0, 300)}`);
     return null;
   }
 }
